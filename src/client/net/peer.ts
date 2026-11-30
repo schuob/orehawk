@@ -1,6 +1,7 @@
 import { type DataConnection, Peer, type PeerError } from 'peerjs';
 import { makeRoomCode } from '../../net/protocol';
 import type { Transport } from '../../net/transport';
+import type { Cancel, Connector } from './online';
 
 /**
  * WebRTC transport through PeerJS. The free PeerJS cloud broker only introduces the two
@@ -83,10 +84,6 @@ function describe(err: PeerError<string>): string {
   }
 }
 
-export interface Cancel {
-  cancel(): void;
-}
-
 /**
  * Opens a room: registers a fresh room code with the broker, then waits for one guest.
  * A second guest is told the room is full.
@@ -137,6 +134,9 @@ export function hostRoom(cb: { onReady(code: string): void; onGuest(t: Transport
     },
   };
 }
+
+/** The real connector: rooms through the PeerJS cloud broker. */
+export const peerConnector: Connector = { host: (cb) => hostRoom(cb), join: (code, cb) => joinRoom(code, cb) };
 
 /** Joins a room by code. */
 export function joinRoom(code: string, cb: { onOpen(t: Transport): void; onError(msg: string): void }): Cancel {

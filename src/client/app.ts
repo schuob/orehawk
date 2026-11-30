@@ -22,6 +22,7 @@ import type { Lockstep } from '../net/lockstep';
 import { normaliseRoomCode, roomFromHash } from '../net/protocol';
 import { LobbyMenu, NetOverlay } from './hud/lobby';
 import { OnlineLobby } from './net/online';
+import { peerConnector } from './net/peer';
 
 type Screen =
   | { kind: 'title'; menu: TitleMenu }
@@ -337,6 +338,7 @@ export class App {
     const lobby = new OnlineLobby(
       (st) => menu.show(st),
       (net) => this.startOnline(net),
+      peerConnector,
     );
     this.screen = { kind: 'lobby', menu, lobby };
     if (joinCode) lobby.join(joinCode);
@@ -536,7 +538,8 @@ export class App {
         return;
       }
       this.updateAim(ses);
-      this.gameView.frame(ses.world, ses.interp, ses.alpha, ses.ui.paused ? 0 : dt);
+      // Online the match runs on behind the menu, so effects keep animating too.
+      this.gameView.frame(ses.world, ses.interp, ses.alpha, ses.ui.paused && !ses.net ? 0 : dt);
       this.gameView.viewQuad(ses.ui.view);
       ses.hud.update(ses.world, ses.ui);
       this.setHurt(this.gameView.hurt);

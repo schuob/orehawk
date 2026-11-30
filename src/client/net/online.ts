@@ -3,7 +3,10 @@ import { Handshake, type HandshakeError, type MatchStart } from '../../net/hands
 import { Lockstep } from '../../net/lockstep';
 import type { Role } from '../../net/protocol';
 import type { Transport } from '../../net/transport';
-import { type Cancel, hostRoom, joinRoom } from './peer';
+
+export interface Cancel {
+  cancel(): void;
+}
 
 export type LobbyState =
   | { kind: 'menu' }
@@ -17,8 +20,6 @@ export interface Connector {
   host(cb: { onReady(code: string): void; onGuest(t: Transport): void; onError(msg: string): void }): Cancel;
   join(code: string, cb: { onOpen(t: Transport): void; onError(msg: string): void }): Cancel;
 }
-
-export const peerConnector: Connector = { host: hostRoom, join: joinRoom };
 
 const COUNTDOWN = 3;
 
@@ -48,7 +49,7 @@ export class OnlineLobby {
   constructor(
     private onChange: (s: LobbyState) => void,
     private onMatch: (net: Lockstep) => void,
-    private connector: Connector = peerConnector,
+    private connector: Connector,
   ) {}
 
   private set(s: LobbyState): void {
