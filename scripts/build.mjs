@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 import * as esbuild from 'esbuild';
@@ -24,8 +25,20 @@ mkdirSync('dist', { recursive: true });
 writeFileSync('dist/index.html', readFileSync('index.html', 'utf8'));
 cpSync('public', 'dist', { recursive: true, force: true });
 
+/** Build tag for online play: players on different builds are refused (they could simulate differently). */
+function buildId() {
+  try {
+    const rev = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    const dirty = execSync('git status --porcelain --untracked-files=no -- src', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() !== '';
+    return rev + (dirty ? '+' : '');
+  } catch {
+    return JSON.parse(readFileSync('package.json', 'utf8')).version;
+  }
+}
+
 const options = {
   entryPoints: ['src/main.ts'],
+  define: { __BUILD_ID__: JSON.stringify(buildId()) },
   outdir: 'dist',
   bundle: true,
   format: 'esm',

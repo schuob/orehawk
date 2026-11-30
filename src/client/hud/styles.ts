@@ -103,4 +103,28 @@ export const CSS = `
 .stats div { width: 140px; text-align: center; }
 .stats .v { font-size: 22px; font-weight: 600; margin-top: 6px; }
 .sub { font-size: 20px; color: #d8d4de; margin: 12px 0 24px; }
+.logo.small { font-size: clamp(40px, 6vw, 72px); }
+.lobby .tagline { max-width: min(720px, calc(100vw - 40px)); text-align: center; }
+.lobby .note { margin-top: 22px; font-size: 14px; color: var(--dim); text-align: center; max-width: min(620px, calc(100vw - 40px)); }
+.lobby .lbl { font-size: 13px; }
+.room { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: clamp(48px, 8vw, 88px); font-weight: 700; letter-spacing: 6px; color: var(--ore); text-shadow: 0 0 24px rgba(255,207,90,0.45); margin: 4px 0 18px; }
+.linkbox { display: flex; gap: 10px; align-items: center; padding: 10px; pointer-events: auto; }
+.linkbox input, .joinrow input { font: 500 16px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.18); border-radius: 7px; padding: 0 12px; height: 48px; user-select: text; pointer-events: auto; outline: none; }
+.linkbox input { width: min(440px, 52vw); }
+.linkbox .btn { width: 160px; }
+.joinrow { display: flex; gap: 10px; }
+.joinrow input { width: 190px; text-transform: uppercase; letter-spacing: 2px; }
+.joinrow input:focus, .linkbox input:focus { border-color: #f2b440; }
+.joinrow input.bad { border-color: var(--bad); box-shadow: 0 0 10px rgba(255,106,74,0.5); }
+.joinrow .btn { width: 100px; }
+.count { font-family: "Avenir Next", Futura, var(--font); font-size: clamp(96px, 16vw, 180px); font-weight: 800; color: var(--ore); text-shadow: 0 0 40px rgba(255,207,90,0.6); line-height: 1; }
+.errbox { max-width: min(560px, calc(100vw - 40px)); padding: 16px 22px; margin: 18px 0 26px; font-size: 16px; line-height: 1.5; text-align: center; }
+.dots::after { content: ''; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(4) infinite; }
+@keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
+.netov { position: absolute; left: 0; right: 0; top: 140px; display: flex; justify-content: center; pointer-events: none; z-index: 30; }
+.netov.block { inset: 0; top: 0; align-items: center; background: rgba(0,0,0,0.55); pointer-events: auto; }
+.netov .box { padding: 20px 30px; text-align: center; font-size: 15px; color: #d8d4de; max-width: min(620px, calc(100vw - 40px)); pointer-events: auto; }
+.netov .box b { display: block; font-size: 22px; color: var(--text); margin-bottom: 10px; letter-spacing: 2px; }
+.netov .box .btns { margin-top: 16px; justify-content: center; }
+.netov .dim { margin-top: 8px; font-size: 13px; color: var(--dim); }
 `;

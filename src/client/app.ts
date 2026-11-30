@@ -18,8 +18,29 @@ import { type UnitGeos, unitGeometries } from './render/models';
 import { type TerrainBuild, buildTerrain } from './render/terrain';
 import { TitleView } from './render/title-view';
 import { TILE, type UnitType } from '../sim/config';
+import type { Lockstep } from '../net/lockstep';
+import { normaliseRoomCode, roomFromHash } from '../net/protocol';
+import { LobbyMenu, NetOverlay } from './hud/lobby';
+import { OnlineLobby } from './net/online';
 
-type Screen = { kind: 'title'; menu: TitleMenu } | { kind: 'game'; session: GameSession } | { kind: 'end'; menu: EndMenu; data: EndData };
+type Screen =
+  | { kind: 'title'; menu: TitleMenu }
+  | { kind: 'game'; session: GameSession; overlay: NetOverlay | null }
+  | { kind: 'end'; menu: EndMenu; data: EndData }
+  | { kind: 'lobby'; menu: LobbyMenu; lobby: OnlineLobby };
+
+/** Online matches keep running in a hidden tab: a worker timer stands in for animation frames. */
+const PUMP_MS = 50;
+
+function startPump(f: () => void): void {
+  try {
+    const src = `setInterval(() => postMessage(0), ${PUMP_MS});`;
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = f;
+  } catch {
+    setInterval(f, PUMP_MS);
+  }
+}
 
 const LOW_FX_KEY = 'orehawk.lowfx';
 /** Bloom settings: only pixels brighter than the threshold (in linear light) glow. */
@@ -80,6 +101,9 @@ export class App {
   private hurtEl: HTMLDivElement;
   private hurtShown = '';
   private mouse = { x: 0, y: 0 };
+  /** performance.now() at the last animation frame, and at the last online match update. */
+  private lastRaf = 0;
+  private lastSim = 0;
   private composer: EffectComposer;
   private renderPass: PixelScenePass;
   private sanitize: ShaderPass;
@@ -137,6 +161,17 @@ export class App {
     window.addEventListener('blur', () => {
       if (this.screen?.kind === 'game') this.screen.session.keyboard.releaseAll();
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.screen?.kind === 'game') this.screen.session.keyboard.releaseAll();
+    });
+    window.addEventListener('pagehide', () => {
+      if (this.screen?.kind === 'game') this.screen.session.net?.leave();
+    });
+    window.addEventListener('hashchange', () => {
+      const code = roomFromHash(location.hash);
+      const k = this.screen?.kind;
+      if (code && (k === 'title' || k === 'end' || (this.screen?.kind === 'lobby' && this.screen.lobby.state.kind !== 'countdown'))) this.showLobby(code);
+    });
     const canvas = this.renderer.domElement;
     window.addEventListener('pointermove', (e) => this.onPointer(e));
     canvas.addEventListener('pointerdown', (e) => {
@@ -160,9 +195,23 @@ export class App {
       else if (this.screen?.kind === 'title') this.screen.menu.syncMusic();
     };
     if (!opts.manual) {
-      this.showTitle();
+      const code = roomFromHash(location.hash);
+      if (code) this.showLobby(code);
+      else this.showTitle();
       this.renderer.setAnimationLoop((t) => this.tick(t));
+      startPump(() => this.pump());
     }
+  }
+
+  /** Keeps an online match ticking while the tab is hidden (no animation frames). */
+  private pump(): void {
+    const s = this.screen;
+    if (s?.kind !== 'game' || !s.session.net) return;
+    const now = performance.now();
+    if (now - this.lastRaf < 200) return;
+    const dt = Math.min(1, (now - this.lastSim) / 1000);
+    this.lastSim = now;
+    s.session.update(dt);
   }
 
   private onPointer(e: PointerEvent): void {
@@ -251,13 +300,79 @@ export class App {
     const s = this.screen;
     if (!s) return;
     if (s.kind === 'game') {
+      s.session.net?.leave();
+      s.overlay?.destroy();
       s.session.hud.destroy();
       this.sfx.engine('off', 0, false);
       this.reticle.classList.add('hidden');
       this.renderer.domElement.style.cursor = '';
       this.gameView.playerAimYaw = null;
+    } else if (s.kind === 'lobby') {
+      s.lobby.reset();
+      s.menu.destroy();
     } else s.menu.destroy();
     this.screen = null;
+  }
+
+  /** The online lobby; with a code, joins that room straight away. */
+  showLobby(joinCode?: string): void {
+    this.clearScreen();
+    this.help = false;
+    this.titleView.mood = 'title';
+    this.titleView.attachTerrain();
+    this.sfx.music.play('title');
+    const menu = new LobbyMenu(this.ui, {
+      create: () => lobby.create(),
+      join: (text) => {
+        const code = normaliseRoomCode(text);
+        if (code) lobby.join(code);
+        else menu.badCode();
+      },
+      back: () => {
+        lobby.reset();
+        menu.show(lobby.state);
+      },
+      title: () => this.leaveLobby(),
+    });
+    const lobby = new OnlineLobby(
+      (st) => menu.show(st),
+      (net) => this.startOnline(net),
+    );
+    this.screen = { kind: 'lobby', menu, lobby };
+    if (joinCode) lobby.join(joinCode);
+    else menu.show(lobby.state);
+  }
+
+  private leaveLobby(): void {
+    this.clearHash();
+    this.showTitle();
+  }
+
+  /** Drops a #room= link from the address bar, so a reload doesn't rejoin an old room. */
+  private clearHash(): void {
+    if (!location.hash) return;
+    try {
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch {
+      // Ignore: some sandboxes block history changes.
+    }
+  }
+
+  /** Starts an online match on a connected lockstep link. Red (the guest) gets the turned view. */
+  startOnline(net: Lockstep): GameSession {
+    this.clearHash();
+    const session = this.startGame(this.difficulty, { net, flip: net.side === 1 });
+    const overlay = new NetOverlay(this.ui, {
+      claim: () => {
+        net.leave();
+        this.showEnd(session.endData(true, 'You claimed the win: your opponent stopped responding.'));
+      },
+      download: () => downloadLog(net),
+      title: () => this.showTitle(),
+    });
+    if (this.screen?.kind === 'game') this.screen.overlay = overlay;
+    this.lastSim = performance.now();
+    return session;
   }
 
   showTitle(): void {
@@ -270,6 +385,7 @@ export class App {
       this.ui,
       {
         start: () => this.startGame(this.difficulty),
+        online: () => this.showLobby(),
         toggleDifficulty: () => this.toggleDifficulty(),
         toggleHelp: () => this.toggleHelp(),
       },
@@ -297,7 +413,7 @@ export class App {
     this.sfx.music.play('match');
     const hud = new Hud(this.ui, this.terrain.field.map, this.icons, this.sfx.music);
     const session = new GameSession(difficulty, this.gameView, hud, this.sfx, opts);
-    this.screen = { kind: 'game', session };
+    this.screen = { kind: 'game', session, overlay: null };
     return session;
   }
 
@@ -347,8 +463,26 @@ export class App {
       return;
     }
     if (!down || e.repeat) return;
+    if (s.kind === 'lobby') {
+      const st = s.lobby.state.kind;
+      if (code === 'Escape') {
+        if (st === 'menu' || st === 'error') this.leaveLobby();
+        else if (st !== 'countdown') {
+          s.lobby.reset();
+          s.menu.show(s.lobby.state);
+        }
+      } else if (code === 'Enter' || code === 'NumpadEnter') {
+        if (st === 'menu') s.lobby.create();
+        else if (st === 'error') {
+          s.lobby.reset();
+          s.menu.show(s.lobby.state);
+        }
+      }
+      return;
+    }
     if (s.kind === 'title') {
       if (code === 'Enter' || code === 'NumpadEnter') this.startGame(this.difficulty);
+      else if (code === 'KeyO') this.showLobby();
       else if (code === 'KeyD') this.toggleDifficulty();
       else if (code === 'KeyH') this.toggleHelp();
       else if (code === 'Escape' && this.help) this.toggleHelp();
@@ -361,7 +495,24 @@ export class App {
   private tick(t: number): void {
     const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 1 / 60;
     this.last = t;
+    this.lastRaf = performance.now();
     this.frame(dt);
+  }
+
+  /** Online match: show waiting / out-of-sync / error notices, or end the match. Returns true if it ended. */
+  private checkNet(s: Extract<Screen, { kind: 'game' }>): boolean {
+    const ses = s.session;
+    const net = ses.net;
+    if (!net) return false;
+    if (net.status === 'left') {
+      this.showEnd(ses.endData(true, 'Your opponent left the match.'));
+      return true;
+    }
+    if (net.status === 'desync') s.overlay?.show('desync');
+    else if (net.status === 'error') s.overlay?.show('error', 0, false, net.error);
+    else if (net.running && (net.waitingMs > 500 || (net.connectionLost && net.waitingMs > 0))) s.overlay?.show('wait', net.waitingMs / 1000, net.connectionLost);
+    else s.overlay?.show('');
+    return false;
   }
 
   frame(dt: number): void {
@@ -369,7 +520,16 @@ export class App {
     if (!s) return;
     if (s.kind === 'game') {
       const ses = s.session;
-      ses.update(dt);
+      if (ses.net) {
+        // Online, sim time comes from the clock (a hidden tab's pump may have run meanwhile).
+        const now = performance.now();
+        ses.update(Math.min(0.25, Math.max(0, (now - this.lastSim) / 1000)));
+        this.lastSim = now;
+        if (this.checkNet(s)) {
+          this.frame(0);
+          return;
+        }
+      } else ses.update(dt);
       if (ses.ended) {
         this.showEnd(ses.ended);
         this.frame(0);
@@ -389,10 +549,25 @@ export class App {
   }
 
   /** Red vignette pulse when the player's craft is hit. */
+  // (setHurt below)
+
   private setHurt(level: number): void {
     const v = level < 0.01 ? '0' : (level * 0.85).toFixed(2);
     if (v === this.hurtShown) return;
     this.hurtShown = v;
     this.hurtEl.style.opacity = v;
   }
+}
+
+/** Saves the match's inputs and hashes as a JSON file (for out-of-sync bug reports). */
+function downloadLog(net: Lockstep): void {
+  const log = net.exportLog();
+  const blob = new Blob([JSON.stringify(log)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `orehawk-match-${log.side === 0 ? 'blue' : 'red'}-tick${log.tick}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

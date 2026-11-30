@@ -67,6 +67,7 @@ function esc(s: string): string {
 
 export interface TitleActions {
   start(): void;
+  online(): void;
   toggleDifficulty(): void;
   toggleHelp(): void;
 }
@@ -88,6 +89,7 @@ export class TitleMenu {
         <div class="tagline">Strike fast. Claim the ore.</div>
         <div class="btns">
           <button class="btn primary" data-a="start">Play vs Computer &nbsp;(Enter)</button>
+          <button class="btn" data-a="online">Play online &nbsp;(O)</button>
           <button class="btn" data-a="diff"></button>
           <button class="btn" data-a="help">How to play &nbsp;(H)</button>
         </div>
@@ -105,6 +107,7 @@ export class TitleMenu {
     const q = (a: string): HTMLButtonElement => this.root.querySelector(`[data-a="${a}"]`) as HTMLButtonElement;
     this.diffBtn = q('diff');
     q('start').onclick = () => actions.start();
+    q('online').onclick = () => actions.online();
     this.diffBtn.onclick = () => actions.toggleDifficulty();
     q('help').onclick = () => actions.toggleHelp();
     this.help = this.root.querySelector('.help') as HTMLDivElement;
