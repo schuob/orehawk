@@ -7,6 +7,7 @@ import { type Interp, type Vec2, craftKey, toW } from '../game/interp';
 import { Bars, Beams, Debris, Particles, Sparks, glowTexture, puffTexture } from './fx';
 import { type CraftModel, type HQModel, ORE, type RigModel, TEAM, TEAM_HI, US, type UnitGeos, craftModel, hqModel, rigModel, unitMaterial } from './models';
 import { LAYER, lightAllLayers, pixelInstanced } from './pixel-pass';
+import { GAME_HAZE, skyTexture } from './look';
 import type { TerrainBuild } from './terrain';
 import { VW } from './vox-craft';
 
@@ -151,8 +152,9 @@ export class GameView {
     readonly terrain: TerrainBuild,
     private geos: UnitGeos,
   ) {
-    this.scene.background = new THREE.Color(0x15141b);
-    this.scene.fog = new THREE.Fog(0x15141b, 42, 85);
+    // The sky dome shows past the map edges; the far side of the view hazes toward a warm dusk.
+    this.scene.background = skyTexture();
+    this.scene.fog = new THREE.Fog(GAME_HAZE, 34, 100);
     this.camera = new THREE.PerspectiveCamera(36, 16 / 9, 1, 200);
     const hemi = new THREE.HemisphereLight(0xc4ccff, 0x2c2634, 0.7);
     this.scene.add(hemi);

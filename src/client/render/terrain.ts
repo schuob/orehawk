@@ -363,10 +363,12 @@ export function buildTerrain(map: GameMap): TerrainBuild {
   const glow = new Float32Array(triCount * 3);
   let p = 0;
   let gi = 0;
-  const base = new THREE.Color(0x5f5c69);
-  const rock = new THREE.Color(0x8d8995);
-  const crater = new THREE.Color(0x3e3c46);
-  const scorch = new THREE.Color(0x5a3d36);
+  // Warm rust and sand ground, with broad violet patches; ridges read as sandstone, craters as violet shade.
+  const base = new THREE.Color(0x8a6656);
+  const rock = new THREE.Color(0xc29f86);
+  const crater = new THREE.Color(0x4a3440);
+  const scorch = new THREE.Color(0x6e2c1e);
+  const patch = new THREE.Color(0x6a6488);
   const tmp = new THREE.Color();
   const pushTri = (a: number, b: number, c: number): void => {
     const ax = vx[a] ?? 0;
@@ -379,6 +381,8 @@ export function buildTerrain(map: GameMap): TerrainBuild {
     const mz = (az + bz + cz) / 3;
     const v = 0.9 + R() * 0.16;
     tmp.copy(base);
+    const n = Math.sin(mx * 0.11 + Math.sin(mz * 0.07) * 2.0) * Math.sin(mz * 0.13 + mx * 0.03);
+    tmp.lerp(patch, Math.max(0, n) * 0.75);
     const ridge = field.ridgeAmount(mx, mz);
     if (ridge > 0.15) tmp.lerp(rock, Math.min(1, ridge));
     const cr = field.craterAt(mx, mz);
@@ -462,7 +466,7 @@ export function buildTerrain(map: GameMap): TerrainBuild {
   }
 
   const rockGeo = new THREE.IcosahedronGeometry(1, 0);
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x7a7683, flatShading: true, roughness: 0.9 });
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0xa08474, flatShading: true, roughness: 0.9 });
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 520);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();

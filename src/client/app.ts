@@ -5,19 +5,25 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { Difficulty } from '../sim/ai';
 import { buildMap } from '../sim/map';
+import { createWorld, step } from '../sim/sim';
+import type { Command } from '../sim/types';
 import { Sfx } from './audio/sfx';
 import { GameSession, type SessionOpts } from './game/session';
+import { Interp, toW } from './game/interp';
+import type { Loader } from './hud/loader';
 import { Hud } from './hud/hud';
 import { EndMenu, type EndData, TitleMenu } from './hud/menus';
 import { CSS } from './hud/styles';
 import { FX_BOOST } from './render/fx';
 import { GameView } from './render/game-view';
+import { GradeShader, skyEnvironment } from './render/look';
+import { setBuildingSky } from './render/structures';
 import { PixelScenePass } from './render/pixel-pass';
 import { renderUnitIcons } from './render/icons';
 import { type UnitGeos, unitGeometries } from './render/models';
 import { type TerrainBuild, buildTerrain } from './render/terrain';
 import { TitleView } from './render/title-view';
-import { TILE, type UnitType } from '../sim/config';
+import { TILE, UNITS, type UnitType } from '../sim/config';
 import type { Lockstep } from '../net/lockstep';
 import { normaliseRoomCode, roomFromHash } from '../net/protocol';
 import { LobbyMenu, NetOverlay } from './hud/lobby';
@@ -82,7 +88,10 @@ function loadFlag(key: string): boolean {
 }
 
 export interface AppOpts {
+  /** Don't show the title or start the animation loop (call start() later, or drive frame() by hand). */
   manual?: boolean;
+  /** Terrain and unit models built ahead of time (by boot(), between loading-screen steps). */
+  assets?: { terrain: TerrainBuild; geos: UnitGeos };
 }
 
 export class App {
@@ -108,6 +117,8 @@ export class App {
   private composer: EffectComposer;
   private renderPass: PixelScenePass;
   private sanitize: ShaderPass;
+  /** Colour grade (saturation, split tone, vignette); off in low effects. */
+  private grade: ShaderPass;
   readonly bloom: UnrealBloomPass;
   /** Low effects: no bloom, fewer particles. Toggled with F, remembered. */
   lowFx = loadFlag(LOW_FX_KEY);
@@ -135,13 +146,13 @@ export class App {
     this.hurtEl.className = 'hurt';
     this.ui.appendChild(this.hurtEl);
 
-    const map = buildMap();
-    this.terrain = buildTerrain(map);
-    this.geos = unitGeometries();
+    this.terrain = opts.assets?.terrain ?? buildTerrain(buildMap());
+    this.geos = opts.assets?.geos ?? unitGeometries();
+    setBuildingSky(skyEnvironment(this.renderer));
     this.gameView = new GameView(this.terrain, this.geos);
     this.titleView = new TitleView(this.terrain, this.geos);
     // Post-processing: scene into an HDR multisampled target, bloom on the brightest
-    // pixels only, then tone mapping and colour conversion in the output pass.
+    // pixels only, a colour grade, then tone mapping and colour conversion in the output pass.
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, rt);
     // The scene pass draws the world at full res, units/craft/buildings in the
@@ -149,9 +160,11 @@ export class App {
     this.renderPass = new PixelScenePass(this.titleView.scene, this.titleView.camera);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
     this.sanitize = new ShaderPass(SanitizeShader);
+    this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.sanitize);
     this.composer.addPass(this.bloom);
+    this.composer.addPass(this.grade);
     this.composer.addPass(new OutputPass());
     this.applyLowFx();
     this.resize();
@@ -195,13 +208,80 @@ export class App {
       if (this.screen?.kind === 'game') this.screen.session.hud.syncMusic();
       else if (this.screen?.kind === 'title') this.screen.menu.syncMusic();
     };
-    if (!opts.manual) {
-      const code = roomFromHash(location.hash);
-      if (code) this.showLobby(code);
-      else this.showTitle();
-      this.renderer.setAnimationLoop((t) => this.tick(t));
-      startPump(() => this.pump());
+    if (!opts.manual) this.start();
+  }
+
+  /**
+   * Starts the game behind the loading screen, one step at a time so its progress bar moves:
+   * the ground, the unit models, the scenes, then a shader warm-up so the first battle doesn't stall.
+   */
+  static async boot(container: HTMLElement, loader: Loader): Promise<App> {
+    await loader.step(0.12, 'Shaping the moon');
+    const terrain = buildTerrain(buildMap());
+    await loader.step(0.3, 'Building the fleet');
+    const geos = unitGeometries();
+    await loader.step(0.42, 'Raising the bases');
+    const app = new App(container, { manual: true, assets: { terrain, geos } });
+    await app.warmUp((f, label) => loader.step(0.5 + f * 0.48, label));
+    app.start();
+    await loader.step(1, 'Ready');
+    return app;
+  }
+
+  /** Shows the title (or joins the room in the link) and starts the animation loop. */
+  start(): void {
+    const code = roomFromHash(location.hash);
+    if (code) this.showLobby(code);
+    else this.showTitle();
+    this.renderer.setAnimationLoop((t) => this.tick(t));
+    startPump(() => this.pump());
+  }
+
+  /**
+   * Compiles the shaders the first battle needs before anyone plays it: renders a hidden
+   * scratch skirmish (every unit type on both sides firing, an explosion, the buildings),
+   * then the title scene. A real match resets the game view when it starts.
+   */
+  async warmUp(progress: (f: number, label: string) => Promise<void>): Promise<void> {
+    await progress(0, 'Painting the unit cards');
+    this.icons ??= renderUnitIcons(this.renderer, this.geos);
+    await progress(0.15, 'Warming up the engines');
+    const gv = this.gameView;
+    const world = createWorld(1);
+    const st = world.state;
+    const c = st.crafts[0];
+    const types: UnitType[] = ['drone', 'scout', 'crawler', 'flak'];
+    types.forEach((type, k) => {
+      for (const side of [0, 1] as const) {
+        const x = c.x + (side ? 1.5 : -1.5) * TILE;
+        const y = c.y + (k - 1.5) * 1.2 * TILE;
+        st.units.push({ id: st.nextId++, side, type, x, y, hp: UNITS[type].hp, power: 1000, state: 'active', order: 'hold', homeX: x, homeY: y, wpX: x, wpY: y, cooldown: 0 });
+      }
+    });
+    gv.reset(world);
+    gv.attachTerrain();
+    const idle: Command = { mx: 0, my: 0, toggleMode: false, fire: false, pickupDrop: false, buy: null, order: null };
+    const interp = new Interp();
+    for (let i = 0; i < 12; i++) {
+      step(world, [{ ...idle, fire: true }, idle]);
+      interp.snapshot(st);
+      gv.frame(world, interp, 1, 1 / 20);
     }
+    gv.explode(toW(c.x) + 2, 0.5, toW(c.y) + 1, 1.2, false);
+    gv.frame(world, interp, 1, 1 / 60);
+    // Compile everything (also what is off screen), then draw for real to catch the rest:
+    // shadow, outline and post-processing variants. Not compileAsync: Chrome only reports
+    // parallel compiles as finished after a GL flush, so with nothing drawing it can wait forever.
+    this.renderer.compile(gv.scene, gv.camera);
+    await progress(0.55, 'Warming up the engines');
+    this.render(gv.scene, gv.camera);
+    this.render(gv.scene, gv.camera);
+    await progress(0.8, 'Fuelling the jet');
+    this.titleView.attachTerrain();
+    this.titleView.frame(0);
+    this.renderer.compile(this.titleView.scene, this.titleView.camera);
+    this.render(this.titleView.scene, this.titleView.camera);
+    await progress(1, 'Ready');
   }
 
   /** Keeps an online match ticking while the tab is hidden (no animation frames). */
@@ -276,6 +356,7 @@ export class App {
     FX_BOOST.value = this.lowFx ? 1 : BLOOM.boost;
     this.bloom.enabled = !this.lowFx;
     this.sanitize.enabled = !this.lowFx;
+    this.grade.enabled = !this.lowFx;
     this.gameView.setLowEffects(this.lowFx);
   }
 

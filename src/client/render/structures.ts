@@ -140,13 +140,40 @@ let bodyMat: THREE.MeshStandardMaterial | null = null;
 let lightMat: THREE.MeshStandardMaterial | null = null;
 const sideMats = new Map<number, SideMats>();
 
+/** Sky reflections: building materials and how strongly each reflects the sky (set once at boot). */
+let skyEnv: THREE.Texture | null = null;
+const reflective: [THREE.MeshStandardMaterial, number][] = [];
+
+function reflect(m: THREE.MeshStandardMaterial, k: number): THREE.MeshStandardMaterial {
+  reflective.push([m, k]);
+  if (skyEnv) {
+    m.envMap = skyEnv;
+    m.envMapIntensity = k;
+  }
+  return m;
+}
+
+/**
+ * Gives the buildings' panels, team paint and glass a reflection of the sky. Only buildings
+ * get it (they are the smooth, full-res models); terrain and the voxel units stay matte.
+ */
+export function setBuildingSky(env: THREE.Texture): void {
+  skyEnv = env;
+  for (const [m, k] of reflective) {
+    m.envMap = env;
+    m.envMapIntensity = k;
+    m.needsUpdate = true;
+  }
+}
+
 function body(): THREE.MeshStandardMaterial {
-  bodyMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.28 });
+  bodyMat ??= reflect(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.3 }), 0.55);
   return bodyMat;
 }
 
 function windows(): THREE.MeshStandardMaterial {
-  lightMat ??= new THREE.MeshStandardMaterial({ color: 0x101820, emissive: 0x9fdcff, emissiveIntensity: 1.15, roughness: 0.2, metalness: 0.1 });
+  // Glass: dark and glossy, so it shows a sharp sky reflection over the lit interior.
+  lightMat ??= reflect(new THREE.MeshStandardMaterial({ color: 0x101820, emissive: 0x9fdcff, emissiveIntensity: 1.15, roughness: 0.08, metalness: 0.6 }), 1.3);
   return lightMat;
 }
 
@@ -157,7 +184,7 @@ function sideMat(side: 0 | 1 | 2): SideMats {
     const hex = side === 2 ? 0x8d919c : TEAM_HEX[side];
     const glowHex = side === 2 ? NEUTRAL_HEX : TEAM_HEX[side];
     m = {
-      team: new THREE.MeshStandardMaterial({ color: hex, roughness: 0.38, metalness: 0.35 }),
+      team: reflect(new THREE.MeshStandardMaterial({ color: hex, roughness: 0.3, metalness: 0.4 }), 0.8),
       glow: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: glowHex, emissiveIntensity: side === 2 ? 0.55 : 1.5, roughness: 0.4 }),
     };
     sideMats.set(side, m);

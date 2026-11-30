@@ -344,14 +344,14 @@ function minimapBackground(map: GameMap, dpr: number): HTMLCanvasElement {
   const g = c.getContext('2d');
   if (!g) return c;
   g.scale(dpr, dpr);
-  g.fillStyle = '#2f2e38';
+  g.fillStyle = '#3a2c2a';
   g.fillRect(0, 0, MM_W, MM_H);
   const tw = MM_W / map.w;
   const th = MM_H / map.h;
   for (let y = 0; y < map.h; y++) {
     for (let x = 0; x < map.w; x++) {
       const t = map.tiles[y * map.w + x];
-      g.fillStyle = t === Terrain.Ridge ? '#6a6676' : t === Terrain.Crater ? '#1c1b22' : t === Terrain.Lava ? '#ff5a1f' : (x * 7 + y * 13) % 5 === 0 ? '#36353f' : '#33323c';
+      g.fillStyle = t === Terrain.Ridge ? '#7d6456' : t === Terrain.Crater ? '#1f171d' : t === Terrain.Lava ? '#ff5a1f' : (x * 7 + y * 13) % 5 === 0 ? '#45332f' : '#40302c';
       if (t === Terrain.Lava) {
         g.shadowColor = '#ff5a1f';
         g.shadowBlur = 6;
