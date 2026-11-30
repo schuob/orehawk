@@ -8,9 +8,16 @@ const DOWN = ['KeyS', 'ArrowDown'];
 const LEFT = ['KeyA', 'ArrowLeft'];
 const RIGHT = ['KeyD', 'ArrowRight'];
 
+/** Aim vector in sim world units, relative to the player's craft, or null. */
+export type AimSource = (world: World) => [number, number] | null;
+
+/** Keyboard plus mouse: left button (held) fires toward the cursor. */
 export class KeyboardController implements Controller {
   private held = new Set<string>();
   private latched: Command = { ...EMPTY_COMMAND };
+  /** Left mouse button is held over the game view. */
+  mouseFire = false;
+  aimSource: AimSource | null = null;
 
   keyDown(code: string): void {
     this.held.add(code);
@@ -24,6 +31,7 @@ export class KeyboardController implements Controller {
 
   releaseAll(): void {
     this.held.clear();
+    this.mouseFire = false;
   }
 
   number(i: number, world: World, buyOpen: boolean): void {
@@ -42,13 +50,20 @@ export class KeyboardController implements Controller {
     return false;
   }
 
-  next(_world: World): Command {
+  next(world: World): Command {
     const cmd: Command = {
       ...this.latched,
       mx: (this.down(RIGHT) ? 1 : 0) - (this.down(LEFT) ? 1 : 0),
       my: (this.down(DOWN) ? 1 : 0) - (this.down(UP) ? 1 : 0),
-      fire: this.held.has('KeyJ'),
+      fire: this.held.has('KeyJ') || this.mouseFire,
     };
+    if (this.mouseFire) {
+      const aim = this.aimSource?.(world);
+      if (aim) {
+        cmd.aimX = aim[0];
+        cmd.aimY = aim[1];
+      }
+    }
     this.latched = { ...EMPTY_COMMAND };
     return cmd;
   }

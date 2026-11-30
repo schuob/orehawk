@@ -11,8 +11,12 @@ late 1980s, with its own world, art and rules.
 - **Fly** with WASD or the arrow keys. **Space** lands your lifter on its legs
   (a slow walker that fights ground units well and uses little power) or lifts
   off again.
-- **J** fires. **B** opens the buy menu; press **1–4** to buy:
-  Drone crew, Scout rover, Crawler, Flak rover.
+- **Left click (or J)** fires; aim with the mouse. Hold the button to keep
+  firing toward the cursor; J fires straight ahead. Shots aimed close to the
+  rival lifter lock onto it.
+- **B** opens the buy menu; press **1–4** to buy: Drone crew, Scout rover,
+  Crawler, Flak rover. Flak rovers only shoot at the rival lifter, but they
+  bring it down fast.
 - When a unit is ready, fly over it and press **E** to pick it up. While
   carrying it, press **1–4** to choose its order (each order costs ore):
   Hold, Patrol, Claim nearest rig, Assault enemy HQ. Press **E** again to drop it.

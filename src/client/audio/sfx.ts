@@ -115,6 +115,15 @@ export class Sfx {
     this.tone(ctx, 'sine', 110, 35, 0.4 * v * Math.min(1.2, size), 0.3 + 0.25 * size);
   }
 
+  /** Short airburst thump for flak shells. */
+  flak(vol = 1): void {
+    const ctx = this.ok('flak', 60);
+    if (!ctx) return;
+    const v = Math.min(1, vol);
+    this.burst(ctx, 1400, 0.8, 0.22 * v, 0.16, 'lowpass', 200);
+    this.tone(ctx, 'sine', 180, 60, 0.18 * v, 0.12);
+  }
+
   pickup(): void {
     const ctx = this.ok('pick', 80);
     if (!ctx) return;

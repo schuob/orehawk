@@ -1,5 +1,5 @@
 import type { Difficulty } from '../../sim/ai';
-import { TICK_RATE, UNITS } from '../../sim/config';
+import { TICK_RATE, TILE, UNITS } from '../../sim/config';
 import { createWorld, rigCount, type World } from '../../sim/sim';
 import type { Command } from '../../sim/types';
 import type { Sfx } from '../audio/sfx';
@@ -21,6 +21,8 @@ export class GameSession {
   readonly keyboard = new KeyboardController();
   readonly interp = new Interp();
   readonly ui: HudState = { buyOpen: false, paused: false, soundOn: false, toast: '', toastOn: false, view: new Float32Array(8) };
+  /** Cursor position in normalised device coordinates, and whether it is over the game view. */
+  readonly pointer = { nx: 0, ny: 0, inside: false };
   frozen = false;
   private clock = 0;
   private toastUntil = 0;
@@ -41,6 +43,24 @@ export class GameSession {
     this.loop = new FixedLoop(this.world, opts.controllers ?? [this.keyboard, new CpuController(1, difficulty)], () => this.onTick());
     view.reset(this.world);
     view.audio = audio;
+    view.playerAimYaw = null;
+    this.keyboard.aimSource = (world) => this.aimVector(world);
+  }
+
+  /** Sim-space vector from the player's craft to the point under the cursor. */
+  aimVector(world: World): [number, number] | null {
+    if (!this.pointer.inside) return null;
+    const p = this.view.aimPoint(this.pointer.nx, this.pointer.ny, world);
+    if (!p) return null;
+    const c = world.state.crafts[0];
+    const ax = Math.round(p.x * TILE) - c.x;
+    const ay = Math.round(p.z * TILE) - c.y;
+    return ax === 0 && ay === 0 ? null : [ax, ay];
+  }
+
+  /** Left mouse button pressed or released over the game view. */
+  setMouseFire(down: boolean): void {
+    this.keyboard.mouseFire = down && !this.ui.paused;
   }
 
   stepWith(cmds: [Command, Command]): void {
@@ -93,6 +113,7 @@ export class GameSession {
       if (repeat) return null;
       this.ui.paused = !this.ui.paused;
       this.keyboard.releaseAll();
+      this.view.playerAimYaw = null;
       return null;
     }
     if (code === 'KeyQ' && this.ui.paused) return 'quit';

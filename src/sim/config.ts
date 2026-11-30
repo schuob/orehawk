@@ -24,7 +24,7 @@ export const UNITS: Record<UnitType, UnitSpec> = {
   drone: { name: 'Drone crew', cost: 500, buildTicks: 60, hp: 30, speed: 60, range: 3 * TILE, damage: 3, cooldown: 15, antiAir: false },
   scout: { name: 'Scout rover', cost: 900, buildTicks: 100, hp: 60, speed: 130, range: 4 * TILE, damage: 4, cooldown: 6, antiAir: false },
   crawler: { name: 'Crawler', cost: 3000, buildTicks: 200, hp: 300, speed: 45, range: 5 * TILE, damage: 30, cooldown: 30, antiAir: false },
-  flak: { name: 'Flak rover', cost: 4000, buildTicks: 240, hp: 120, speed: 70, range: 7 * TILE, damage: 30, cooldown: 40, antiAir: true },
+  flak: { name: 'Flak rover', cost: 4000, buildTicks: 240, hp: 120, speed: 70, range: 7 * TILE, damage: 16, cooldown: 10, antiAir: true },
 };
 
 export const ORDER_TYPES: readonly OrderType[] = ['hold', 'patrol', 'claim', 'assault'];
@@ -60,7 +60,13 @@ export const CRAFT = {
   bulletTtl: 12,
   flyDamage: 6,
   walkDamage: 20,
+  /** Bullets hit a craft within this distance (units use BULLET_HIT_UNIT). */
+  hitRadius: 900,
+  /** Aim assist snaps an aimed air-to-air shot to an enemy craft within this angle (cos 20 degrees, per mille). */
+  assistCos: 940,
 };
+
+export const BULLET_HIT_UNIT = 700;
 
 export const UNIT_MAX_POWER = 3000;
 export const LAVA_DAMAGE = 2;

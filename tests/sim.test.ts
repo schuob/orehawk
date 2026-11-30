@@ -111,6 +111,49 @@ describe('craft power', () => {
   });
 });
 
+describe('anti-air', () => {
+  function openSkyWorld(): World {
+    const world = createWorld(1);
+    const [blue, red] = world.state.crafts;
+    blue.x = 30 * TILE + 500;
+    blue.y = 24 * TILE + 500;
+    red.x = blue.x + 4 * TILE;
+    red.y = blue.y + 1500;
+    return world;
+  }
+
+  it('lets a flak rover down a hovering enemy craft within 15 seconds', () => {
+    const world = openSkyWorld();
+    const red = world.state.crafts[1];
+    world.state.units.push({
+      id: world.state.nextId++, side: 0, type: 'flak', x: red.x - 3 * TILE, y: red.y, hp: UNITS.flak.hp, power: 3000,
+      state: 'active', order: 'hold', homeX: red.x - 3 * TILE, homeY: red.y, wpX: red.x - 3 * TILE, wpY: red.y, cooldown: 0,
+    });
+    let downAt = -1;
+    let shots = 0;
+    for (let t = 1; t <= 300 && downAt < 0; t++) {
+      step(world, idle());
+      shots += world.state.shots.length;
+      if (world.state.events.some((e) => e.kind === 'craftDown' && e.side === 1)) downAt = t;
+    }
+    assert.ok(downAt > 0, 'flak should down the craft within 300 ticks');
+    assert.ok(shots >= Math.ceil(CRAFT.hp / UNITS.flak.damage));
+  });
+
+  it('fires along an aim vector and hits a craft off the eight facing directions', () => {
+    const aimed = openSkyWorld();
+    const [blue, red] = aimed.state.crafts;
+    for (let t = 0; t < 20; t++) {
+      step(aimed, [{ ...EMPTY_COMMAND, fire: true, aimX: red.x - blue.x, aimY: red.y - blue.y }, { ...EMPTY_COMMAND }]);
+    }
+    assert.ok(red.hp < CRAFT.hp, 'aimed bullets should hit');
+
+    const facing = openSkyWorld();
+    run(facing, 20, { fire: true });
+    assert.equal(facing.state.crafts[1].hp, CRAFT.hp, 'shots along facing miss the offset craft');
+  });
+});
+
 describe('determinism', () => {
   function simulate(seed: number): string {
     const world = createWorld(seed);

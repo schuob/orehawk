@@ -121,7 +121,7 @@ export class Hud {
 
     this.pause = el('div', 'pause hidden', this.root);
     const pb = el('div', 'glass box', this.pause);
-    pb.innerHTML = '<b>PAUSED</b>Esc to resume &nbsp;·&nbsp; Q to quit to title &nbsp;·&nbsp; M sound';
+    pb.innerHTML = '<b>PAUSED</b>Esc to resume &nbsp;·&nbsp; Q to quit to title &nbsp;·&nbsp; M sound<br>Left click (or J) fire, aim with mouse';
   }
 
   private set(key: string, value: string, apply: () => void): void {

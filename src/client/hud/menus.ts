@@ -8,7 +8,7 @@ const ABOUT =
 export const KEYS: [string, string][] = [
   ['WASD / arrows', 'fly'],
   ['Space', 'land on legs / lift off'],
-  ['J', 'fire'],
+  ['Left click (or J)', 'fire, aim with mouse'],
   ['E', 'pick up / drop'],
   ['B', 'buy menu, then 1-4'],
   ['1-4 while carrying', 'choose order'],

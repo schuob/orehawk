@@ -303,11 +303,13 @@ void main() {
   vTint = aTint;
   vec4 va = modelViewMatrix * vec4(aStart, 1.0);
   vec4 vb = modelViewMatrix * vec4(aEnd, 1.0);
-  vec3 dir = vb.xyz - va.xyz;
-  float len = length(dir);
-  dir = len > 0.0001 ? dir / len : vec3(1.0, 0.0, 0.0);
-  vec3 side = normalize(cross(dir, vec3(0.0, 0.0, 1.0)));
+  vec3 dir = (vb.xyz - va.xyz) + vec3(1e-5, 0.0, 0.0);
+  dir /= max(length(dir), 1e-5);
   vec4 p = mix(va, vb, position.x);
+  // Widen the beam across the screen: perpendicular to the beam and to the view ray.
+  vec3 view = -p.xyz / max(length(p.xyz), 1e-5);
+  vec3 side = cross(dir, view) + vec3(0.0, 1e-5, 0.0);
+  side /= max(length(side), 1e-5);
   p.xyz += side * position.y * aWidth;
   vUv = vec2(position.x, position.y * 0.5 + 0.5);
   gl_Position = projectionMatrix * p;
@@ -349,7 +351,8 @@ export class Beams {
     this.geo.setAttribute('aWidth', this.aW);
     this.geo.setAttribute('aTint', this.aT);
     this.geo.instanceCount = 0;
-    const mat = new THREE.ShaderMaterial({ vertexShader: BEAM_VS, fragmentShader: BEAM_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    // DoubleSide: the quad's winding flips with the beam's screen direction.
+    const mat = new THREE.ShaderMaterial({ vertexShader: BEAM_VS, fragmentShader: BEAM_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
     this.mesh = new THREE.Mesh(this.geo, mat);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;

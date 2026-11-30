@@ -1,4 +1,5 @@
 import {
+  BULLET_HIT_UNIT,
   CAPTURE_CREWS,
   CHASE_RADIUS,
   CRAFT,
@@ -33,6 +34,8 @@ function newCraft(side: Side, x: number, y: number): Craft {
     y,
     fx: side === 0 ? 1 : -1,
     fy: 0,
+    vx: 0,
+    vy: 0,
     mode: 'fly',
     hp: CRAFT.hp,
     power: CRAFT.maxPower,
@@ -178,6 +181,8 @@ function applyCommand(world: World, craft: Craft, cmd: Command): void {
 
   const mx = Math.sign(cmd.mx);
   const my = Math.sign(cmd.my);
+  const ox = craft.x;
+  const oy = craft.y;
   if (mx !== 0 || my !== 0) {
     craft.fx = mx;
     craft.fy = my;
@@ -195,21 +200,87 @@ function applyCommand(world: World, craft: Craft, cmd: Command): void {
     }
   }
 
+  craft.vx = craft.x - ox;
+  craft.vy = craft.y - oy;
+
   if (craft.cooldown > 0) craft.cooldown--;
   if (cmd.fire && craft.cooldown === 0 && !carried) {
     craft.cooldown = CRAFT.fireCooldown;
-    const diag = craft.fx !== 0 && craft.fy !== 0;
-    const sp = diag ? Math.trunc((CRAFT.bulletSpeed * 707) / 1000) : CRAFT.bulletSpeed;
+    let dx: number;
+    let dy: number;
+    const aim = aimVector(cmd);
+    if (aim) {
+      [dx, dy] = aimedVelocity(state, craft, aim[0], aim[1]);
+    } else {
+      const diag = craft.fx !== 0 && craft.fy !== 0;
+      const sp = diag ? Math.trunc((CRAFT.bulletSpeed * 707) / 1000) : CRAFT.bulletSpeed;
+      dx = craft.fx * sp;
+      dy = craft.fy * sp;
+    }
     state.bullets.push({
       side,
       x: craft.x,
       y: craft.y,
-      dx: craft.fx * sp,
-      dy: craft.fy * sp,
+      dx,
+      dy,
       damage: craft.mode === 'fly' ? CRAFT.flyDamage : CRAFT.walkDamage,
       ttl: CRAFT.bulletTtl,
     });
   }
+}
+
+const AIM_LIMIT = 1_000_000;
+
+function isqrt(v: number): number {
+  return Math.trunc(Math.sqrt(v));
+}
+
+/** The command's aim vector as clamped integers, or null when it has none. */
+function aimVector(cmd: Command): [number, number] | null {
+  const clamp = (v: number | undefined): number => {
+    if (v === undefined || !Number.isFinite(v)) return 0;
+    const t = Math.trunc(v);
+    return t > AIM_LIMIT ? AIM_LIMIT : t < -AIM_LIMIT ? -AIM_LIMIT : t;
+  };
+  const ax = clamp(cmd.aimX);
+  const ay = clamp(cmd.aimY);
+  return ax === 0 && ay === 0 ? null : [ax, ay];
+}
+
+/**
+ * Bullet velocity along an aim vector. A flying craft aiming within about 20
+ * degrees of a flying enemy craft in bullet range snaps to it, leading the
+ * target by its last movement.
+ */
+function aimedVelocity(state: GameState, craft: Craft, ax: number, ay: number): [number, number] {
+  const sp = CRAFT.bulletSpeed;
+  let tx = ax;
+  let ty = ay;
+  const enemy = state.crafts[craft.side === 0 ? 1 : 0];
+  if (craft.mode === 'fly' && enemy.respawn === 0 && enemy.mode === 'fly') {
+    const ex = enemy.x - craft.x;
+    const ey = enemy.y - craft.y;
+    const ed = isqrt(ex * ex + ey * ey);
+    const al = isqrt(ax * ax + ay * ay);
+    if (ed > 0 && al > 0 && ed <= sp * CRAFT.bulletTtl + CRAFT.hitRadius) {
+      const nx = Math.trunc((ax * 1024) / al);
+      const ny = Math.trunc((ay * 1024) / al);
+      if ((nx * ex + ny * ey) * 1000 >= CRAFT.assistCos * 1024 * ed) {
+        let px = ex;
+        let py = ey;
+        for (let i = 0; i < 2; i++) {
+          const t = Math.trunc(isqrt(px * px + py * py) / sp);
+          px = ex + enemy.vx * t;
+          py = ey + enemy.vy * t;
+        }
+        tx = px;
+        ty = py;
+      }
+    }
+  }
+  const len = isqrt(tx * tx + ty * ty);
+  if (len === 0) return [craft.fx * sp, craft.fy * sp];
+  return [Math.trunc((tx * sp) / len), Math.trunc((ty * sp) / len)];
 }
 
 function killCraft(state: GameState, craft: Craft): void {
@@ -234,6 +305,8 @@ function updateCraft(world: World, craft: Craft): void {
       craft.hp = CRAFT.hp;
       craft.power = Math.trunc(CRAFT.maxPower / 2);
       craft.cooldown = 0;
+      craft.vx = 0;
+      craft.vy = 0;
     }
     return;
   }
@@ -483,7 +556,8 @@ function updateUnit(world: World, u: Unit): void {
 }
 
 function updateBullets(state: GameState): void {
-  const hitR2 = 700 * 700;
+  const hitR2 = BULLET_HIT_UNIT * BULLET_HIT_UNIT;
+  const craftR2 = CRAFT.hitRadius * CRAFT.hitRadius;
   const keep = [];
   for (const b of state.bullets) {
     b.x += b.dx;
@@ -491,7 +565,7 @@ function updateBullets(state: GameState): void {
     b.ttl--;
     let hit = false;
     const enemy = state.crafts[b.side === 0 ? 1 : 0];
-    if (enemy.respawn === 0 && dist2(enemy.x, enemy.y, b.x, b.y) <= hitR2) {
+    if (enemy.respawn === 0 && dist2(enemy.x, enemy.y, b.x, b.y) <= craftR2) {
       enemy.hp -= b.damage;
       hit = true;
     }

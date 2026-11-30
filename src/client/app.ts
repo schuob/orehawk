@@ -11,7 +11,7 @@ import { renderUnitIcons } from './render/icons';
 import { type UnitGeos, unitGeometries } from './render/models';
 import { type TerrainBuild, buildTerrain } from './render/terrain';
 import { TitleView } from './render/title-view';
-import type { UnitType } from '../sim/config';
+import { TILE, type UnitType } from '../sim/config';
 
 type Screen = { kind: 'title'; menu: TitleMenu } | { kind: 'game'; session: GameSession } | { kind: 'end'; menu: EndMenu; data: EndData };
 
@@ -32,6 +32,8 @@ export class App {
   private difficulty: Difficulty = 'normal';
   private help = false;
   private last = 0;
+  private reticle: HTMLDivElement;
+  private mouse = { x: 0, y: 0 };
 
   constructor(container: HTMLElement, opts: AppOpts = {}) {
     const style = document.createElement('style');
@@ -48,6 +50,10 @@ export class App {
     this.ui = document.createElement('div');
     this.ui.id = 'ui';
     container.appendChild(this.ui);
+    this.reticle = document.createElement('div');
+    this.reticle.className = 'reticle hidden';
+    this.reticle.innerHTML = '<i></i><i></i><i></i><i></i><b></b>';
+    this.ui.appendChild(this.reticle);
 
     const map = buildMap();
     this.terrain = buildTerrain(map);
@@ -62,12 +68,58 @@ export class App {
     window.addEventListener('blur', () => {
       if (this.screen?.kind === 'game') this.screen.session.keyboard.releaseAll();
     });
+    const canvas = this.renderer.domElement;
+    window.addEventListener('pointermove', (e) => this.onPointer(e));
+    canvas.addEventListener('pointerdown', (e) => {
+      this.onPointer(e);
+      if (e.button !== 0 || this.screen?.kind !== 'game') return;
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      this.screen.session.setMouseFire(true);
+    });
+    const release = (e: PointerEvent): void => {
+      if (e.button === 0 && this.screen?.kind === 'game') this.screen.session.setMouseFire(false);
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.sfx.onChange = () => {
       if (this.screen?.kind === 'game') this.screen.session.ui.soundOn = this.sfx.enabled;
     };
     if (!opts.manual) {
       this.showTitle();
       this.renderer.setAnimationLoop((t) => this.tick(t));
+    }
+  }
+
+  private onPointer(e: PointerEvent): void {
+    this.mouse.x = e.clientX;
+    this.mouse.y = e.clientY;
+    if (this.screen?.kind !== 'game') return;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const p = this.screen.session.pointer;
+    p.nx = ((e.clientX - r.left) / Math.max(1, r.width)) * 2 - 1;
+    p.ny = -((e.clientY - r.top) / Math.max(1, r.height)) * 2 + 1;
+    p.inside = e.target === this.renderer.domElement;
+  }
+
+  /** Place the in-game reticle at the cursor and turn the player's craft toward it while firing. */
+  private updateAim(ses: GameSession): void {
+    const p = ses.pointer;
+    const show = p.inside && !ses.ui.paused;
+    this.reticle.classList.toggle('hidden', !show);
+    this.renderer.domElement.style.cursor = show ? 'none' : '';
+    this.gameView.playerAimYaw = null;
+    if (!show) return;
+    this.reticle.style.transform = `translate(${this.mouse.x}px, ${this.mouse.y}px)`;
+    const hit = this.gameView.aimPoint(p.nx, p.ny, ses.world);
+    this.reticle.classList.toggle('hot', !!hit?.onCraft);
+    this.reticle.classList.toggle('firing', ses.keyboard.mouseFire);
+    const c = ses.world.state.crafts[0];
+    if (hit && ses.keyboard.mouseFire && c.respawn === 0 && c.carrying === null) {
+      const ax = hit.x - c.x / TILE;
+      const az = hit.z - c.y / TILE;
+      if (Math.abs(ax) + Math.abs(az) > 0.05) this.gameView.playerAimYaw = Math.atan2(-az, ax);
     }
   }
 
@@ -85,6 +137,9 @@ export class App {
     if (s.kind === 'game') {
       s.session.hud.destroy();
       this.sfx.engine('off', 0, false);
+      this.reticle.classList.add('hidden');
+      this.renderer.domElement.style.cursor = '';
+      this.gameView.playerAimYaw = null;
     } else s.menu.destroy();
     this.screen = null;
   }
@@ -184,6 +239,7 @@ export class App {
         this.frame(0);
         return;
       }
+      this.updateAim(ses);
       this.gameView.frame(ses.world, ses.interp, ses.alpha, ses.ui.paused ? 0 : dt);
       this.gameView.viewQuad(ses.ui.view);
       ses.hud.update(ses.world, ses.ui);

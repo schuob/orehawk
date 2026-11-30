@@ -24,12 +24,31 @@ interface Known {
 
 interface Shot {
   x1: number;
+  y1: number;
   z1: number;
   x2: number;
   z2: number;
   y2: number;
   side: Side;
   born: number;
+  flak: boolean;
+}
+
+interface SeenBullet {
+  x: number;
+  z: number;
+  ttl: number;
+  y: number;
+  /** Aimed at a flying craft: stays at flight height instead of dropping to the ground. */
+  air: boolean;
+}
+
+/** Where the cursor points in the world, from GameView.aimPoint. */
+export interface AimPoint {
+  x: number;
+  z: number;
+  /** The cursor is over the flying enemy craft. */
+  onCraft: boolean;
 }
 
 interface StructView {
@@ -61,7 +80,9 @@ export class GameView {
   private face = new Map<number, number>();
   private aim = new Map<number, number>();
   private lastDust = new Map<number, number>();
-  private bulletsSeen = new Map<Bullet, [number, number, number, number]>();
+  private bulletsSeen = new Map<Bullet, SeenBullet>();
+  /** Yaw the player's craft should face while firing with the mouse, or null to face its heading. */
+  playerAimYaw: number | null = null;
   private shots: Shot[] = [];
   private craftAlt = [FLY_ALT, FLY_ALT];
   private craftYaw = [0, Math.PI];
@@ -192,6 +213,37 @@ export class GameView {
     return this.terrain.field.ground(x, z);
   }
 
+  /**
+   * The world point under a screen position (normalised device coordinates).
+   * Over the flying enemy craft it returns the craft's spot at flight height,
+   * otherwise the point on the terrain.
+   */
+  aimPoint(nx: number, ny: number, world: World): AimPoint | null {
+    this.camera.updateMatrixWorld();
+    this.ndc.set(nx, ny);
+    this.ray.setFromCamera(this.ndc, this.camera);
+    const r = this.ray.ray;
+    const enemy = world.state.crafts[1];
+    const ep = this.craftPos[1];
+    if (enemy.respawn === 0 && enemy.mode === 'fly' && ep) {
+      this.plane.constant = -ep[1];
+      if (r.intersectPlane(this.plane, this.hit) && Math.hypot(this.hit.x - ep[0], this.hit.z - ep[2]) < 1.4) {
+        this.plane.constant = 0;
+        return { x: ep[0], z: ep[2], onCraft: true };
+      }
+    }
+    let y = 0;
+    let ok = false;
+    for (let i = 0; i < 4; i++) {
+      this.plane.constant = -y;
+      if (!r.intersectPlane(this.plane, this.hit)) break;
+      ok = true;
+      y = this.ground(this.hit.x, this.hit.z);
+    }
+    this.plane.constant = 0;
+    return ok ? { x: this.hit.x, z: this.hit.z, onCraft: false } : null;
+  }
+
   private inView(x: number, z: number, pad = 2): boolean {
     return x > this.bx0 - pad && x < this.bx1 + pad && z > this.bz0 - pad - 2 && z < this.bz1 + pad;
   }
@@ -288,21 +340,39 @@ export class GameView {
     for (const s of state.shots) {
       const shooter = state.units.find((u) => u.x === s.x1 && u.y === s.y1 && u.side === s.side);
       if (shooter) this.aim.set(shooter.id, Math.atan2(-(s.y2 - s.y1), s.x2 - s.x1));
-      const x2 = toW(s.x2);
-      const z2 = toW(s.y2);
+      let x2 = toW(s.x2);
+      let z2 = toW(s.y2);
       let y2 = this.ground(x2, z2) + 0.4;
+      let atCraft = false;
       for (let i = 0; i < 2; i++) {
         const c = state.crafts[i];
-        if (c && c.side !== s.side && c.respawn === 0 && Math.abs(c.x - s.x2) < 200 && Math.abs(c.y - s.y2) < 200) y2 = (this.craftPos[i]?.[1] ?? y2) + 0.1;
+        const p = this.craftPos[i];
+        if (c && p && c.side !== s.side && c.respawn === 0 && Math.abs(c.x - s.x2) < 200 && Math.abs(c.y - s.y2) < 200) {
+          y2 = p[1] + 0.1;
+          atCraft = true;
+        }
       }
-      this.shots.push({ x1: toW(s.x1), z1: toW(s.y1), x2, z2, y2, side: s.side, born: this.fxTime });
-      if (this.inView(x2, z2)) {
+      const flak = shooter?.type === 'flak';
+      const x1 = toW(s.x1);
+      const z1 = toW(s.y1);
+      const y1 = this.ground(x1, z1) + (flak ? 1.15 : 0.5);
+      if (flak && atCraft) {
+        // Shells burst around the craft, not dead centre.
+        x2 += (Math.random() - 0.5) * 0.9;
+        y2 += (Math.random() - 0.3) * 0.7;
+        z2 += (Math.random() - 0.5) * 0.9;
+      }
+      this.shots.push({ x1, y1, z1, x2, z2, y2, side: s.side, born: this.fxTime, flak });
+      if (!this.inView(x2, z2) && !this.inView(x1, z1)) continue;
+      if (flak) {
+        this.flakBurst(x1, y1, z1, x2, y2, z2);
+      } else {
         this.glow.emit(x2, y2, z2, { life: 0.16, s0: 0.7, s1: 0.2, color: 0xfff2c2 });
         this.audio?.laser(this.vol(x2, z2) * 0.8);
       }
     }
     const live = new Set(state.bullets);
-    for (const [b, [x, z, ttl, y]] of this.bulletsSeen) {
+    for (const [b, { x, z, ttl, y }] of this.bulletsSeen) {
       if (live.has(b)) continue;
       this.bulletsSeen.delete(b);
       if (ttl > 1 && this.inView(x, z)) {
@@ -317,14 +387,14 @@ export class GameView {
         const ci = b.side;
         const y0 = (this.craftPos[ci]?.[1] ?? 1) - 0.1;
         if (b.side === 0) this.audio?.shot(0.9);
-        this.bulletsSeen.set(b, [toW(b.x), toW(b.y), b.ttl, y0]);
+        this.bulletsSeen.set(b, { x: toW(b.x), z: toW(b.y), ttl: b.ttl, y: y0, air: this.aimedAtCraft(world, b) });
       } else {
-        const y0 = prev[3];
-        const gy = this.ground(toW(b.x), toW(b.y)) + 0.35;
-        prev[0] = toW(b.x);
-        prev[1] = toW(b.y);
-        prev[2] = b.ttl;
-        prev[3] = y0 + (gy - y0) * 0.22;
+        const enemy = this.craftPos[b.side === 0 ? 1 : 0];
+        const gy = prev.air && enemy ? enemy[1] : this.ground(toW(b.x), toW(b.y)) + 0.35;
+        prev.x = toW(b.x);
+        prev.z = toW(b.y);
+        prev.ttl = b.ttl;
+        prev.y += (gy - prev.y) * (prev.air ? 0.4 : 0.22);
       }
     }
     for (const e of state.events) {
@@ -375,6 +445,48 @@ export class GameView {
       }
       this.carrying[i] = c.carrying;
     });
+  }
+
+  /** True when a new bullet from a flying craft heads at the flying enemy craft. */
+  private aimedAtCraft(world: World, b: Bullet): boolean {
+    const own = world.state.crafts[b.side];
+    const enemy = world.state.crafts[b.side === 0 ? 1 : 0];
+    if (own.mode !== 'fly' || enemy.respawn > 0 || enemy.mode !== 'fly') return false;
+    const ex = enemy.x - b.x;
+    const ey = enemy.y - b.y;
+    const ed = Math.hypot(ex, ey);
+    const bd = Math.hypot(b.dx, b.dy);
+    if (ed > 9000 || bd === 0) return false;
+    return ed < 1200 || (ex * b.dx + ey * b.dy) / (ed * bd) > 0.9;
+  }
+
+  /** Muzzle flash at the flak rover and a smoky airburst at the target. */
+  private flakBurst(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number): void {
+    const g = this.glow;
+    g.emit(x1, y1 + 0.1, z1, { life: 0.12, s0: 0.9, s1: 0.3, color: 0xffd890 });
+    const delay = 0.05;
+    g.emit(x2, y2, z2, { life: 0.35, s0: 1.0, s1: 3.4, color: 0xffa040, alpha: 0.95, delay });
+    g.emit(x2, y2, z2, { life: 0.12, s0: 1.3, s1: 0.5, color: 0xffffff, delay });
+    for (let i = 0; i < 8; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 2 + Math.random() * 2.5;
+      g.emit(x2, y2, z2, { vx: Math.cos(a) * sp, vy: (Math.random() - 0.3) * 3, vz: Math.sin(a) * sp, life: 0.3 + Math.random() * 0.2, s0: 0.16, s1: 0.05, color: 0xffd27a, grav: 6, delay });
+    }
+    for (let i = 0; i < 3; i++) {
+      this.smoke.emit(x2 + (Math.random() - 0.5) * 0.5, y2 + (Math.random() - 0.5) * 0.3, z2 + (Math.random() - 0.5) * 0.5, {
+        vx: 0.2,
+        vy: 0.15,
+        life: 1.1 + Math.random() * 0.5,
+        s0: 0.6,
+        s1: 1.7,
+        color: i ? 0x26242c : 0x3a3742,
+        alpha: 0.8,
+        delay: delay + i * 0.03,
+        spin: (Math.random() - 0.5) * 2,
+        drag: 1.5,
+      });
+    }
+    this.audio?.flak(this.vol(x2, z2) * 0.9);
   }
 
   private emitTrail(id: number, x: number, y: number, z: number, ang: number, interval: number, size: number): void {
@@ -582,19 +694,26 @@ export class GameView {
     let w = 0;
     for (const s of this.shots) {
       const age = now - s.born;
-      if (age > 0.17) continue;
+      if (age > (s.flak ? 0.22 : 0.17)) continue;
       this.shots[w++] = s;
       if (!this.inView(s.x1, s.z1, 4) && !this.inView(s.x2, s.z2, 4)) continue;
-      const k = 1 - age / 0.17;
-      const y1 = this.ground(s.x1, s.z1) + 0.5;
-      this.beams.add(s.x1, y1, s.z1, s.x2, s.y2, s.z2, 0.16, s.side === 0 ? 0x4a96ff : 0xff4a3a, k);
+      const k = 1 - age / (s.flak ? 0.22 : 0.17);
+      if (s.flak) {
+        // A shell tracer racing from the barrel up to the burst.
+        const f = Math.min(1, age / 0.05);
+        const f0 = Math.min(0.85, Math.max(0, f - 0.6) + age * 2.5);
+        const lx = (a: number, b: number, t: number): number => a + (b - a) * t;
+        this.beams.add(lx(s.x1, s.x2, f0), lx(s.y1, s.y2, f0), lx(s.z1, s.z2, f0), lx(s.x1, s.x2, f), lx(s.y1, s.y2, f), lx(s.z1, s.z2, f), 0.2, 0xffd890, k);
+      } else {
+        this.beams.add(s.x1, s.y1, s.z1, s.x2, s.y2, s.z2, 0.16, s.side === 0 ? 0x4a96ff : 0xff4a3a, k);
+      }
     }
     this.shots.length = w;
     for (const b of world.state.bullets) {
       const x = toW(b.x + b.dx * alpha);
       const z = toW(b.y + b.dy * alpha);
       if (!this.inView(x, z)) continue;
-      const y = this.bulletsSeen.get(b)?.[3] ?? 1;
+      const y = this.bulletsSeen.get(b)?.y ?? 1;
       const tx = x - toW(b.dx) * 0.9;
       const tz = z - toW(b.dy) * 0.9;
       this.beams.add(tx, y + 0.05, tz, x, y, z, 0.14, 0xffb84a, 0.9);
@@ -617,7 +736,8 @@ export class GameView {
     const z = p.z;
     const d = interp.delta(craftKey(i), this.d2);
     const speed = Math.hypot(d.x, d.z) / toW(CRAFT.flySpeed);
-    const yawWant = Math.atan2(-c.fy, c.fx);
+    const aimYaw = i === 0 ? this.playerAimYaw : null;
+    const yawWant = aimYaw ?? Math.atan2(-c.fy, c.fx);
     const yaw0 = this.craftYaw[i] ?? 0;
     const turn = angDiff(yaw0, yawWant);
     const yaw = yaw0 + turn * Math.min(1, dt * 12);

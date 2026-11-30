@@ -8,6 +8,17 @@ export const CSS = `
 #ui * { box-sizing: border-box; }
 #ui .layer { position: absolute; inset: 0; }
 #ui .hidden { display: none !important; }
+.reticle { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 50; pointer-events: none; --rc: rgba(220,236,255,0.85); }
+.reticle i { position: absolute; background: var(--rc); box-shadow: 0 0 4px rgba(0,0,0,0.6); border-radius: 1px; transition: transform 0.08s; }
+.reticle i:nth-child(1), .reticle i:nth-child(2) { width: 7px; height: 2px; top: -1px; }
+.reticle i:nth-child(3), .reticle i:nth-child(4) { width: 2px; height: 7px; left: -1px; }
+.reticle i:nth-child(1) { left: -13px; } .reticle i:nth-child(2) { left: 6px; }
+.reticle i:nth-child(3) { top: -13px; } .reticle i:nth-child(4) { top: 6px; }
+.reticle b { position: absolute; left: -2px; top: -2px; width: 4px; height: 4px; border-radius: 50%; background: var(--rc); box-shadow: 0 0 4px rgba(0,0,0,0.6); }
+.reticle.hot { --rc: #ff8a6a; }
+.reticle.hot i:nth-child(1) { transform: translateX(3px); } .reticle.hot i:nth-child(2) { transform: translateX(-3px); }
+.reticle.hot i:nth-child(3) { transform: translateY(3px); } .reticle.hot i:nth-child(4) { transform: translateY(-3px); }
+.reticle.firing b { background: var(--ore); box-shadow: 0 0 6px var(--ore); }
 .glass {
   background: linear-gradient(180deg, rgba(40,42,54,0.9), rgba(18,18,26,0.92));
   border: 1px solid rgba(255,255,255,0.14); border-radius: 10px;
@@ -70,8 +81,8 @@ export const CSS = `
 .btns.row .btn { width: 220px; }
 .btn:hover { border-color: rgba(255,255,255,0.35); background: linear-gradient(180deg, rgba(58,60,78,0.94), rgba(28,28,38,0.94)); }
 .btn.primary { border: 2px solid var(--blue); box-shadow: 0 0 18px rgba(61,139,255,0.45), inset 0 1px 0 rgba(255,255,255,0.08); }
-.keys { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 10px 20px; font-size: 13px; color: #d8d4de; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
-.keys span { margin: 0 9px; }
+.keys { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 10px 14px; font-size: 12.5px; color: #d8d4de; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
+.keys span { margin: 0 7px; }
 .keys b { color: var(--text); font-weight: 600; margin-right: 5px; }
 .help { position: absolute; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; pointer-events: auto; }
 .help .box { width: min(640px, calc(100vw - 40px)); padding: 24px 28px; }

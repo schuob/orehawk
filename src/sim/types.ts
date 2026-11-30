@@ -9,6 +9,9 @@ export interface Craft {
   y: number;
   fx: number;
   fy: number;
+  /** Distance moved on the last tick, in world units. Used to lead air-to-air shots. */
+  vx: number;
+  vy: number;
   mode: CraftMode;
   hp: number;
   power: number;
@@ -101,6 +104,13 @@ export interface Command {
   pickupDrop: boolean;
   buy: UnitType | null;
   order: OrderType | null;
+  /**
+   * Optional aim vector in world units, relative to the craft (e.g. toward the
+   * mouse cursor). When set and non-zero, shots fly along it instead of the
+   * craft's facing.
+   */
+  aimX?: number;
+  aimY?: number;
 }
 
 export const EMPTY_COMMAND: Command = {
