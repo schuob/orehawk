@@ -56,9 +56,9 @@ export function skyTexture(): THREE.DataTexture {
       const az = ((i + 0.5) / W - 0.5) * Math.PI * 2;
       const s = Math.max(0, ce * Math.cos(az) * sx + y * sy + ce * Math.sin(az) * sz);
       // Sun: a small hot core, a tight halo, and a wide warm glow that hugs the horizon.
-      const core = Math.pow(s, 2400) * 40;
-      const halo = Math.pow(s, 90) * 1.1;
-      const wide = Math.pow(s, 6) * 0.45 * Math.exp(-Math.abs(y) * 5);
+      const core = Math.pow(s, 2400) * 12;
+      const halo = Math.pow(s, 160) * 0.5;
+      const wide = Math.pow(s, 8) * 0.32 * Math.exp(-Math.abs(y) * 5);
       const k = (i + j * W) * 4;
       data[k] = toHalf(r0 + core * sunCol.r + (halo + wide) * glowCol.r);
       data[k + 1] = toHalf(g0 + core * sunCol.g + (halo + wide) * glowCol.g);
