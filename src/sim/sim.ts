@@ -568,6 +568,24 @@ function updateUnit(world: World, u: Unit): void {
   }
 }
 
+/**
+ * True when the craft lies within r of the bullet's path over its next step
+ * (from where it is now to where it will be next tick). Integer-only: the
+ * early-out keeps every product well inside exact double range.
+ */
+function craftOnPath(b: { x: number; y: number; dx: number; dy: number }, craft: Craft, r: number): boolean {
+  const len2 = b.dx * b.dx + b.dy * b.dy;
+  const rx = craft.x - b.x;
+  const ry = craft.y - b.y;
+  const reach = r + Math.abs(b.dx) + Math.abs(b.dy);
+  if (Math.abs(rx) > reach || Math.abs(ry) > reach) return false;
+  const dot = rx * b.dx + ry * b.dy;
+  if (len2 === 0 || dot <= 0) return rx * rx + ry * ry <= r * r;
+  if (dot >= len2) return dist2(craft.x, craft.y, b.x + b.dx, b.y + b.dy) <= r * r;
+  // Squared distance from the craft to the path, times len2.
+  return (rx * rx + ry * ry) * len2 - dot * dot <= r * r * len2;
+}
+
 function updateBullets(state: GameState): void {
   const hitR2 = BULLET_HIT_UNIT * BULLET_HIT_UNIT;
   const craftR2 = CRAFT.hitRadius * CRAFT.hitRadius;
@@ -582,23 +600,30 @@ function updateBullets(state: GameState): void {
       enemy.hp -= b.damage;
       hit = true;
     }
+    let unitHit: Unit | null = null;
     if (!hit) {
       for (const u of state.units) {
         if (u.side === b.side || u.state !== 'active') continue;
         if (dist2(u.x, u.y, b.x, b.y) <= hitR2) {
-          u.hp -= b.damage;
-          hit = true;
+          unitHit = u;
           break;
         }
       }
     }
-    if (!hit) {
-      const hq = hqOf(state, b.side === 0 ? 1 : 0);
-      if (dist2(hq.x, hq.y, b.x, b.y) <= 1000 * 1000) {
-        hq.hp -= b.damage;
-        state.events.push({ kind: 'hqHit', side: hq.side ?? 0 });
-        hit = true;
-      }
+    const hq = hqOf(state, b.side === 0 ? 1 : 0);
+    const hqHit = !hit && !unitHit && dist2(hq.x, hq.y, b.x, b.y) <= 1000 * 1000;
+    // A unit or the HQ is in the way, but the enemy craft sits on the bullet's
+    // path just beyond (say, hovering over its HQ): the craft takes the hit.
+    if ((unitHit || hqHit) && enemy.respawn === 0 && craftOnPath(b, enemy, CRAFT.hitRadius)) {
+      enemy.hp -= b.damage;
+      hit = true;
+    } else if (unitHit) {
+      unitHit.hp -= b.damage;
+      hit = true;
+    } else if (hqHit) {
+      hq.hp -= b.damage;
+      state.events.push({ kind: 'hqHit', side: hq.side ?? 0 });
+      hit = true;
     }
     if (!hit && b.ttl > 0) keep.push(b);
   }

@@ -222,6 +222,46 @@ describe('repair under fire', () => {
   });
 });
 
+describe('bullets and a craft over its HQ', () => {
+  /** Red jet parked over its own HQ, blue jet four tiles west, aiming at it. */
+  function standoff(): World {
+    const world = createWorld(1);
+    const [blue, red] = world.state.crafts;
+    const hq = hqOf(world.state, 1);
+    red.x = hq.x;
+    red.y = hq.y;
+    blue.x = red.x - 4 * TILE;
+    blue.y = red.y;
+    return world;
+  }
+
+  function fire(world: World): void {
+    const [blue, red] = world.state.crafts;
+    blue.power = CRAFT.maxPower;
+    red.power = CRAFT.maxPower;
+    step(world, [{ ...EMPTY_COMMAND, fire: true, aimX: red.x - blue.x, aimY: red.y - blue.y }, { ...EMPTY_COMMAND }]);
+  }
+
+  it('hits the parked jet instead of the HQ under it', () => {
+    const world = standoff();
+    const red = world.state.crafts[1];
+    const hq = hqOf(world.state, 1);
+    for (let t = 0; t < 30; t++) fire(world);
+    assert.ok(red.hp < CRAFT.hp, 'the jet takes the hits');
+    assert.equal(hq.hp, hqOf(createWorld(1).state, 1).hp, 'the HQ under it is untouched');
+  });
+
+  it('lets sustained player fire down a jet parked over its HQ', () => {
+    const world = standoff();
+    let downAt = -1;
+    for (let t = 1; t <= 600 && downAt < 0; t++) {
+      fire(world);
+      if (world.state.events.some((e) => e.kind === 'craftDown' && e.side === 1)) downAt = t;
+    }
+    assert.ok(downAt > 0 && downAt <= 400, 'downed within 20 s, took ' + downAt);
+  });
+});
+
 describe('determinism', () => {
   function simulate(seed: number): string {
     const world = createWorld(seed);
