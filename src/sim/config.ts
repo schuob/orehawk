@@ -55,7 +55,11 @@ export const CRAFT = {
   /** Repair at its own base pauses until the craft has gone this many ticks without damage (2 s). */
   repairDelay: 40,
   serviceRadius: 1500,
-  pickupRadius: 1200,
+  /**
+   * Pick up grabs the nearest own unit within this distance (3 tiles). Generous on
+   * purpose: the jet flies high, so on screen it sits well above the spot it's over.
+   */
+  pickupRadius: 3000,
   respawnTicks: 100,
   fireCooldown: 5,
   bulletSpeed: 600,

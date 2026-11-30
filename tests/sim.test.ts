@@ -4,7 +4,7 @@ import { CpuPlayer } from '../src/sim/ai';
 import { CAPTURE_CREWS, CRAFT, INCOME_PERIOD, INCOME_PER_STRUCTURE, ORDERS, START_ORE, TILE, UNITS } from '../src/sim/config';
 import { hashState } from '../src/sim/hash';
 import { Terrain, buildMap, terrainAt } from '../src/sim/map';
-import { createWorld, hqOf, step, type World } from '../src/sim/sim';
+import { createWorld, hqOf, pickupTarget, step, type World } from '../src/sim/sim';
 import { type Command, EMPTY_COMMAND } from '../src/sim/types';
 
 const idle = (): [Command, Command] => [{ ...EMPTY_COMMAND }, { ...EMPTY_COMMAND }];
@@ -64,6 +64,57 @@ describe('buy, carry and drop', () => {
     const dropped = world.state.units.find((u) => u.id === unit?.id);
     assert.equal(dropped?.state, 'active');
     assert.equal(dropped?.order, 'patrol');
+  });
+});
+
+describe('pick up', () => {
+  /** A fresh world with the blue craft over its HQ and waiting blue scouts at the given offsets. */
+  function setup(offsets: [number, number][]): { world: World; ids: number[] } {
+    const world = createWorld(1);
+    const hq = hqOf(world.state, 0);
+    const craft = world.state.crafts[0];
+    craft.x = hq.x;
+    craft.y = hq.y;
+    const ids = offsets.map(([dx, dy]) => {
+      const id = world.state.nextId++;
+      const x = hq.x + dx;
+      const y = hq.y + dy;
+      world.state.units.push({
+        id, side: 0, type: 'scout', x, y, hp: UNITS.scout.hp, power: 3000,
+        state: 'waiting', order: null, homeX: x, homeY: y, wpX: x, wpY: y, cooldown: 0,
+      });
+      return id;
+    });
+    return { world, ids };
+  }
+  const press = (world: World): void => step(world, [{ ...EMPTY_COMMAND, pickupDrop: true }, { ...EMPTY_COMMAND }]);
+
+  it('grabs a ready unit offset beyond the old 1200 radius', () => {
+    const { world, ids } = setup([[1500, 1300]]);
+    assert.ok(CRAFT.pickupRadius > 2000);
+    assert.equal(pickupTarget(world.state, world.state.crafts[0])?.id, ids[0]);
+    press(world);
+    assert.equal(world.state.crafts[0].carrying, ids[0]);
+    assert.equal(world.state.units.find((u) => u.id === ids[0])?.state, 'carried');
+  });
+
+  it('grabs the nearest of two, then the lower id on a tie', () => {
+    const near = setup([[2400, 0], [0, 1600]]);
+    press(near.world);
+    assert.equal(near.world.state.crafts[0].carrying, near.ids[1]);
+
+    const tie = setup([[0, 1800], [1800, 0], [-1800, 0]]);
+    assert.equal(pickupTarget(tie.world.state, tie.world.state.crafts[0])?.id, tie.ids[0]);
+    press(tie.world);
+    assert.equal(tie.world.state.crafts[0].carrying, tie.ids[0]);
+  });
+
+  it('does nothing when no unit is in range', () => {
+    const { world } = setup([[CRAFT.pickupRadius + 400, 0]]);
+    assert.equal(pickupTarget(world.state, world.state.crafts[0]), null);
+    press(world);
+    assert.equal(world.state.crafts[0].carrying, null);
+    assert.equal(world.state.units.every((u) => u.state === 'waiting'), true);
   });
 });
 

@@ -94,6 +94,27 @@ function clampWorld(map: GameMap, v: number, isX: boolean): number {
   return v < 0 ? 0 : v > max ? max : v;
 }
 
+/**
+ * The unit this craft grabs if it presses pick up now: the nearest of its side's
+ * units not already carried, within CRAFT.pickupRadius; ties go to the lowest id.
+ * Null when there is none, or the craft can't pick up (down, walking or already
+ * carrying). The renderer uses this too, so its highlight always matches.
+ */
+export function pickupTarget(state: GameState, craft: Craft): Unit | null {
+  if (craft.respawn > 0 || craft.mode !== 'fly' || craft.carrying !== null) return null;
+  let best: Unit | null = null;
+  let bestD = CRAFT.pickupRadius * CRAFT.pickupRadius;
+  for (const u of state.units) {
+    if (u.side !== craft.side || u.state === 'carried') continue;
+    const d = dist2(u.x, u.y, craft.x, craft.y);
+    if (d < bestD || (d === bestD && (best === null || u.id < best.id))) {
+      best = u;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
 export function hqOf(state: GameState, side: Side): Structure {
   const hq = state.structures.find((s) => s.kind === 'hq' && s.side === side);
   if (!hq) throw new Error('missing HQ');
@@ -163,17 +184,7 @@ function applyCommand(world: World, craft: Craft, cmd: Command): void {
         }
       }
     } else {
-      const r2 = CRAFT.pickupRadius * CRAFT.pickupRadius;
-      let best: Unit | null = null;
-      let bestD = r2;
-      for (const u of state.units) {
-        if (u.side !== side || u.state === 'carried') continue;
-        const d = dist2(u.x, u.y, craft.x, craft.y);
-        if (d <= bestD) {
-          best = u;
-          bestD = d;
-        }
-      }
+      const best = pickupTarget(state, craft);
       if (best) {
         best.state = 'carried';
         craft.carrying = best.id;
