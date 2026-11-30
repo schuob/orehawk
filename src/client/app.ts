@@ -51,13 +51,7 @@ function startPump(f: () => void): void {
 
 const LOW_FX_KEY = 'orehawk.lowfx';
 /** Bloom settings: only pixels brighter than the threshold (in linear light) glow. */
-const BLOOM = { strength: 0.8, radius: 0.3, threshold: 1.1, boost: 1.8 };
-/**
- * Neutral tone mapping keeps hues in bright areas (fire stays orange, team glows stay blue/red
- * instead of clipping to white as with ACES), but it compresses mid-tones less, so it needs
- * more exposure to match ACES's brightness.
- */
-const EXPOSURE = 1.45;
+const BLOOM = { strength: 0.85, radius: 0.3, threshold: 1.0, boost: 1.8 };
 
 /**
  * Safety net before bloom: replaces NaN/Inf with black and caps very bright
@@ -137,8 +131,8 @@ export class App {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = EXPOSURE;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
     this.ui = document.createElement('div');

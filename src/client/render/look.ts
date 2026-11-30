@@ -112,9 +112,8 @@ export const GradeShader = {
   name: 'GradeShader',
   uniforms: {
     tDiffuse: { value: null },
-    // Tuned for Neutral tone mapping, which already keeps more colour than ACES.
-    saturation: { value: 1.12 },
-    contrast: { value: 1.12 },
+    saturation: { value: 1.3 },
+    contrast: { value: 1.14 },
     shadowTint: { value: new THREE.Vector3(0.88, 0.95, 1.16) },
     highTint: { value: new THREE.Vector3(1.1, 1.02, 0.88) },
     vignette: { value: 0.4 },
