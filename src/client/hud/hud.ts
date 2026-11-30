@@ -1,6 +1,8 @@
 import { CRAFT, HQ_HP, ORDERS, ORDER_TYPES, TICK_RATE, TILE, UNITS, UNIT_TYPES, type UnitType } from '../../sim/config';
 import { type GameMap, Terrain } from '../../sim/map';
 import { rigCount, type World } from '../../sim/sim';
+import type { Music } from '../audio/music';
+import { bindVolume, volumeHtml } from './menus';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', parent?: HTMLElement, html?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -17,6 +19,7 @@ export interface HudState {
   buyOpen: boolean;
   paused: boolean;
   soundOn: boolean;
+  musicOn: boolean;
   toast: string;
   toastOn: boolean;
   view: Float32Array;
@@ -48,8 +51,14 @@ export class Hud {
   private dot: HTMLCanvasElement;
   private pause: HTMLDivElement;
   private cache = new Map<string, string>();
+  private syncVolume: () => void = () => {};
 
-  constructor(parent: HTMLElement, map: GameMap, icons: Record<UnitType, string>) {
+  constructor(
+    parent: HTMLElement,
+    map: GameMap,
+    icons: Record<UnitType, string>,
+    private music: Music,
+  ) {
     this.root = el('div', 'layer', parent);
     el('div', 'vignette', this.root);
     const tl = el('div', 'glass top-left', this.root);
@@ -121,7 +130,14 @@ export class Hud {
 
     this.pause = el('div', 'pause hidden', this.root);
     const pb = el('div', 'glass box', this.pause);
-    pb.innerHTML = '<b>PAUSED</b>Esc to resume &nbsp;·&nbsp; Q to quit to title &nbsp;·&nbsp; M sound<br>Left click (or J) fire, aim with mouse';
+    pb.innerHTML =
+      '<b>PAUSED</b>Esc to resume &nbsp;·&nbsp; Q to quit to title<br>Left click (or J) fire, aim with mouse<br>M sound &nbsp;·&nbsp; N music &nbsp;·&nbsp; F low effects' + volumeHtml();
+    this.syncVolume = bindVolume(pb, music);
+  }
+
+  /** Music mute or volume changed elsewhere (N, -/=). */
+  syncMusic(): void {
+    this.syncVolume();
   }
 
   private set(key: string, value: string, apply: () => void): void {
@@ -161,7 +177,7 @@ export class Hud {
     const hq = state.structures.find((s) => s.kind === 'hq' && s.side === 1);
     const hpPct = hq ? Math.max(0, hq.hp) / HQ_HP : 0;
     this.set('hq', hpPct.toFixed(3), () => (this.hqFill.style.width = (hpPct * 100).toFixed(1) + '%'));
-    this.set('sound', String(ui.soundOn), () => (this.sound.textContent = ui.soundOn ? 'Sound on  ·  M' : 'Sound off  ·  M'));
+    this.set('sound', String(ui.soundOn) + ui.musicOn, () => (this.sound.textContent = (ui.soundOn ? 'Sound on (M)' : 'Sound off (M)') + '  ·  ' + (ui.musicOn ? 'Music on (N)' : 'Music off (N)')));
     this.set('toast', ui.toastOn ? ui.toast : '', () => {
       this.toast.textContent = ui.toast;
       this.toast.classList.toggle('hidden', !ui.toastOn);
@@ -198,7 +214,10 @@ export class Hud {
     this.set('carryPos', String(wide) + showCards, () => {
       this.carry.style.bottom = wide ? '16px' : 16 + this.buy.offsetHeight + 12 + 'px';
     });
-    this.set('pause', String(ui.paused), () => this.pause.classList.toggle('hidden', !ui.paused));
+    this.set('pause', String(ui.paused), () => {
+      this.pause.classList.toggle('hidden', !ui.paused);
+      if (ui.paused) this.syncVolume();
+    });
     this.drawMinimap(world, ui);
   }
 

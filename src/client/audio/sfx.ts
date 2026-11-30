@@ -1,9 +1,21 @@
+import { Music } from './music';
+
 type Ctx = AudioContext;
 
+/**
+ * Sound effects, and the audio graph: sfx bus and music bus mix into the
+ * master gain (the M toggle), then a compressor. Audio starts on the first
+ * key press or click.
+ */
 export class Sfx {
   private ctx: Ctx | null = null;
+  /** Master gain; M mutes it. */
+  private main: GainNode | null = null;
+  /** Bus all sound effects play through. */
   private master: GainNode | null = null;
+  private musicBus: GainNode | null = null;
   private noise: AudioBuffer | null = null;
+  readonly music = new Music();
   private engineOsc: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
@@ -25,10 +37,14 @@ export class Sfx {
     if (!AC) return;
     const ctx = new AC();
     this.ctx = ctx;
-    this.master = ctx.createGain();
-    this.master.gain.value = 0.5;
+    this.main = ctx.createGain();
+    this.main.gain.value = 0.5;
     const comp = ctx.createDynamicsCompressor();
-    this.master.connect(comp).connect(ctx.destination);
+    this.main.connect(comp).connect(ctx.destination);
+    this.master = ctx.createGain();
+    this.master.connect(this.main);
+    this.musicBus = ctx.createGain();
+    this.musicBus.connect(this.main);
     const len = ctx.sampleRate;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
@@ -38,6 +54,7 @@ export class Sfx {
       d[i] = (s / 2147483647) * 2 - 1;
     }
     this.on = true;
+    this.music.attach(ctx, this.musicBus, this.noise);
     this.onChange?.(true);
   }
 
@@ -47,7 +64,7 @@ export class Sfx {
       return;
     }
     this.on = !this.on;
-    if (this.master) this.master.gain.setTargetAtTime(this.on ? 0.5 : 0, this.ctx.currentTime, 0.02);
+    if (this.main) this.main.gain.setTargetAtTime(this.on ? 0.5 : 0, this.ctx.currentTime, 0.02);
     this.onChange?.(this.on);
   }
 

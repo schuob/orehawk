@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { type GameMap, Terrain as T } from '../../sim/map';
+import { FX_BOOST } from './fx';
 
 export const MARGIN = 16;
 const STEP = 0.5;
@@ -297,6 +298,7 @@ function lavaMaterial(): THREE.ShaderMaterial {
       }`,
     fragmentShader: `
       uniform float uTime;
+      uniform float uBoost;
       varying vec2 vUv;
       #include <fog_pars_fragment>
       void main() {
@@ -308,7 +310,10 @@ function lavaMaterial(): THREE.ShaderMaterial {
         float vein = (1.0 - smoothstep(0.0, 0.09, abs(w - 0.55))) + (1.0 - smoothstep(0.0, 0.07, abs(w + 0.75))) * 0.6;
         float center = 1.0 - abs(v - 0.5) * 2.0;
         vec3 col = mix(vec3(0.7, 0.09, 0.01), vec3(1.0, 0.38, 0.05), clamp(n, 0.0, 1.0) * smoothstep(0.0, 0.55, center));
-        col += vec3(1.0, 0.7, 0.3) * vein * smoothstep(0.15, 0.7, center) * 0.55;
+        float hot = vein * smoothstep(0.15, 0.7, center);
+        col += vec3(1.0, 0.7, 0.3) * hot * 0.55;
+        // Bright veins cross the bloom threshold and glow; the crust stays crisp.
+        col *= 1.0 + (uBoost - 1.0) * (hot * 1.1 + smoothstep(0.6, 1.0, n) * center * 0.35);
         float edge = smoothstep(0.0, 0.2, v) * smoothstep(1.0, 0.8, v);
         col = mix(vec3(0.16, 0.025, 0.01), col, edge);
         gl_FragColor = vec4(col, 1.0);
@@ -431,6 +436,7 @@ export function buildTerrain(map: GameMap): TerrainBuild {
   group.add(mesh);
 
   const lavaMat = lavaMaterial();
+  lavaMat.uniforms.uBoost = FX_BOOST;
   for (const l of field.lava) {
     const n = Math.max(2, Math.round((l.x1 - l.x0) / 0.5));
     const k = 1 / Math.sqrt(1 + l.b * l.b);

@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { Difficulty } from '../sim/ai';
 import { buildMap } from '../sim/map';
 import { Sfx } from './audio/sfx';
@@ -6,6 +10,7 @@ import { GameSession, type SessionOpts } from './game/session';
 import { Hud } from './hud/hud';
 import { EndMenu, type EndData, TitleMenu } from './hud/menus';
 import { CSS } from './hud/styles';
+import { FX_BOOST } from './render/fx';
 import { GameView } from './render/game-view';
 import { renderUnitIcons } from './render/icons';
 import { type UnitGeos, unitGeometries } from './render/models';
@@ -14,6 +19,18 @@ import { TitleView } from './render/title-view';
 import { TILE, type UnitType } from '../sim/config';
 
 type Screen = { kind: 'title'; menu: TitleMenu } | { kind: 'game'; session: GameSession } | { kind: 'end'; menu: EndMenu; data: EndData };
+
+const LOW_FX_KEY = 'orehawk.lowfx';
+/** Bloom settings: only pixels brighter than the threshold (in linear light) glow. */
+const BLOOM = { strength: 0.85, radius: 0.3, threshold: 1.0, boost: 1.8 };
+
+function loadFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
 
 export interface AppOpts {
   manual?: boolean;
@@ -33,7 +50,14 @@ export class App {
   private help = false;
   private last = 0;
   private reticle: HTMLDivElement;
+  private hurtEl: HTMLDivElement;
+  private hurtShown = '';
   private mouse = { x: 0, y: 0 };
+  private composer: EffectComposer;
+  private renderPass: RenderPass;
+  readonly bloom: UnrealBloomPass;
+  /** Low effects: no bloom, fewer particles. Toggled with F, remembered. */
+  lowFx = loadFlag(LOW_FX_KEY);
 
   constructor(container: HTMLElement, opts: AppOpts = {}) {
     const style = document.createElement('style');
@@ -54,12 +78,25 @@ export class App {
     this.reticle.className = 'reticle hidden';
     this.reticle.innerHTML = '<i></i><i></i><i></i><i></i><b></b>';
     this.ui.appendChild(this.reticle);
+    this.hurtEl = document.createElement('div');
+    this.hurtEl.className = 'hurt';
+    this.ui.appendChild(this.hurtEl);
 
     const map = buildMap();
     this.terrain = buildTerrain(map);
     this.geos = unitGeometries();
     this.gameView = new GameView(this.terrain, this.geos);
     this.titleView = new TitleView(this.terrain, this.geos);
+    // Post-processing: scene into an HDR multisampled target, bloom on the brightest
+    // pixels only, then tone mapping and colour conversion in the output pass.
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.renderPass = new RenderPass(this.titleView.scene, this.titleView.camera);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
+    this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+    this.applyLowFx();
     this.resize();
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('keydown', (e) => this.onKey(e, true));
@@ -85,6 +122,10 @@ export class App {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     this.sfx.onChange = () => {
       if (this.screen?.kind === 'game') this.screen.session.ui.soundOn = this.sfx.enabled;
+    };
+    this.sfx.music.onChange = () => {
+      if (this.screen?.kind === 'game') this.screen.session.hud.syncMusic();
+      else if (this.screen?.kind === 'title') this.screen.menu.syncMusic();
     };
     if (!opts.manual) {
       this.showTitle();
@@ -126,9 +167,52 @@ export class App {
   private resize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const pr = Math.min(2, window.devicePixelRatio || 1);
+    this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
+    // Multisampling the HDR target is the costliest part of the effects at Retina
+    // size (about 6.3 ms vs 2.8 ms at 2560x1266 on an Apple GPU), and at 2x
+    // density the edges are already smooth, so only use it on 1x screens.
+    const samples = pr >= 1.5 ? 0 : 4;
+    for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (t.samples === samples) continue;
+      t.samples = samples;
+      t.dispose();
+    }
+    this.composer.setPixelRatio(pr);
+    this.composer.setSize(w, h);
+    // Bloom is a soft halo, so it doesn't need Retina resolution: run it at CSS
+    // pixel size (its blur chain starts at half that). The scene stays full-res.
+    this.bloom.setSize(w, h);
     this.gameView.resize(w, h);
     this.titleView.resize(w, h);
+  }
+
+  private applyLowFx(): void {
+    FX_BOOST.value = this.lowFx ? 1 : BLOOM.boost;
+    this.gameView.setLowEffects(this.lowFx);
+  }
+
+  toggleLowFx(): void {
+    this.lowFx = !this.lowFx;
+    try {
+      localStorage.setItem(LOW_FX_KEY, this.lowFx ? '1' : '0');
+    } catch {
+      // Ignore storage errors.
+    }
+    this.applyLowFx();
+    if (this.screen?.kind === 'game') this.screen.session.toast(this.lowFx ? 'Low effects on (F)' : 'Full effects on (F)');
+  }
+
+  /** Render a scene, through bloom unless low effects is on. */
+  render(scene: THREE.Scene, camera: THREE.Camera): void {
+    if (this.lowFx) {
+      this.renderer.render(scene, camera);
+      return;
+    }
+    this.renderPass.scene = scene;
+    this.renderPass.camera = camera;
+    this.composer.render();
   }
 
   private clearScreen(): void {
@@ -149,11 +233,16 @@ export class App {
     this.help = false;
     this.titleView.mood = 'title';
     this.titleView.attachTerrain();
-    const menu = new TitleMenu(this.ui, {
-      start: () => this.startGame(this.difficulty),
-      toggleDifficulty: () => this.toggleDifficulty(),
-      toggleHelp: () => this.toggleHelp(),
-    });
+    this.sfx.music.play('title');
+    const menu = new TitleMenu(
+      this.ui,
+      {
+        start: () => this.startGame(this.difficulty),
+        toggleDifficulty: () => this.toggleDifficulty(),
+        toggleHelp: () => this.toggleHelp(),
+      },
+      this.sfx.music,
+    );
     menu.setDifficulty(this.difficulty);
     this.screen = { kind: 'title', menu };
   }
@@ -173,7 +262,8 @@ export class App {
     this.difficulty = difficulty;
     if (!this.icons) this.icons = renderUnitIcons(this.renderer, this.geos);
     this.gameView.attachTerrain();
-    const hud = new Hud(this.ui, this.terrain.field.map, this.icons);
+    this.sfx.music.play('match');
+    const hud = new Hud(this.ui, this.terrain.field.map, this.icons, this.sfx.music);
     const session = new GameSession(difficulty, this.gameView, hud, this.sfx, opts);
     this.screen = { kind: 'game', session };
     return session;
@@ -183,6 +273,7 @@ export class App {
     this.clearScreen();
     this.titleView.mood = data.won ? 'won' : 'lost';
     this.titleView.attachTerrain();
+    this.sfx.music.jingle(data.won);
     const menu = new EndMenu(
       this.ui,
       data,
@@ -200,6 +291,19 @@ export class App {
     if (!s) return;
     if (down && code === 'KeyM' && !e.repeat) {
       this.sfx.toggle();
+      return;
+    }
+    if (down && code === 'KeyN' && !e.repeat) {
+      this.sfx.music.toggleMute();
+      return;
+    }
+    if (down && code === 'KeyF' && !e.repeat) {
+      this.toggleLowFx();
+      return;
+    }
+    if (down && (code === 'Minus' || code === 'NumpadSubtract' || code === 'Equal' || code === 'NumpadAdd')) {
+      const up = code === 'Equal' || code === 'NumpadAdd';
+      this.sfx.music.setVolume(this.sfx.music.volume + (up ? 0.1 : -0.1));
       return;
     }
     if (s.kind === 'game') {
@@ -243,10 +347,20 @@ export class App {
       this.gameView.frame(ses.world, ses.interp, ses.alpha, ses.ui.paused ? 0 : dt);
       this.gameView.viewQuad(ses.ui.view);
       ses.hud.update(ses.world, ses.ui);
-      this.renderer.render(this.gameView.scene, this.gameView.camera);
+      this.setHurt(this.gameView.hurt);
+      this.render(this.gameView.scene, this.gameView.camera);
     } else {
+      this.setHurt(0);
       this.titleView.frame(dt);
-      this.renderer.render(this.titleView.scene, this.titleView.camera);
+      this.render(this.titleView.scene, this.titleView.camera);
     }
+  }
+
+  /** Red vignette pulse when the player's craft is hit. */
+  private setHurt(level: number): void {
+    const v = level < 0.01 ? '0' : (level * 0.85).toFixed(2);
+    if (v === this.hurtShown) return;
+    this.hurtShown = v;
+    this.hurtEl.style.opacity = v;
   }
 }

@@ -26,6 +26,7 @@ export const CSS = `
   backdrop-filter: blur(4px);
 }
 .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.5) 100%); }
+.hurt { position: fixed; inset: 0; opacity: 0; pointer-events: none; z-index: 40; background: radial-gradient(ellipse at center, rgba(255,40,20,0) 50%, rgba(255,40,20,0.35) 80%, rgba(200,10,0,0.7) 100%); }
 .lbl { font-size: 11px; font-weight: 600; letter-spacing: 1px; color: var(--dim); text-transform: uppercase; }
 .val { font-size: 16px; font-weight: 600; }
 .top-left { position: absolute; left: 16px; top: 16px; height: 58px; display: flex; align-items: center; gap: 22px; padding: 0 18px 0 14px; }
@@ -72,15 +73,16 @@ export const CSS = `
 .pause .box { padding: 28px 44px; text-align: center; font-size: 15px; color: var(--dim); }
 .pause .box b { display: block; font-size: 28px; color: var(--text); margin-bottom: 14px; letter-spacing: 3px; }
 .menu { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
-.logo { font-size: clamp(56px, 10vw, 112px); font-weight: 800; letter-spacing: 2px; line-height: 1; background: linear-gradient(180deg, #fff3cf 0%, #ffcf5a 50%, #d87d1e 100%); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 24px rgba(255,170,60,0.55)); }
+.logo { font-family: "Avenir Next", Futura, "Century Gothic", "Trebuchet MS", var(--font); font-style: italic; font-size: clamp(56px, 10vw, 116px); font-weight: 800; letter-spacing: 5px; line-height: 1.05; padding: 0 0.14em; background: linear-gradient(180deg, #fff6d8 0%, #ffd56a 42%, #f29a2e 78%, #d8691a 100%); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 10px rgba(255,180,70,0.55)) drop-shadow(0 0 28px rgba(255,140,40,0.35)); }
+.mark { width: clamp(90px, 11vw, 140px); height: auto; margin-bottom: 6px; filter: drop-shadow(0 0 10px rgba(255,180,70,0.7)); }
 .logo.lost { background: linear-gradient(180deg, #ffd8d0 0%, #ff5a46 50%, #a8201a 100%); -webkit-background-clip: text; background-clip: text; filter: drop-shadow(0 0 24px rgba(255,70,50,0.55)); }
-.tagline { font-size: 22px; color: #d8d4de; margin: 14px 0 34px; text-shadow: 0 2px 8px rgba(0,0,0,0.6); }
+.tagline { font-family: "Avenir Next", Futura, "Century Gothic", var(--font); font-weight: 500; font-size: 22px; letter-spacing: 0.5px; color: #e2dde8; margin: 10px 0 34px; text-shadow: 0 2px 8px rgba(0,0,0,0.6); }
 .btns { display: flex; flex-direction: column; gap: 12px; pointer-events: auto; }
 .btns.row { flex-direction: row; }
 .btn { width: 300px; height: 48px; border-radius: 8px; font: 600 18px var(--font); color: var(--text); cursor: pointer; background: linear-gradient(180deg, rgba(46,48,62,0.94), rgba(22,22,30,0.94)); border: 1px solid rgba(255,255,255,0.16); box-shadow: inset 0 1px 0 rgba(255,255,255,0.08); }
 .btns.row .btn { width: 220px; }
 .btn:hover { border-color: rgba(255,255,255,0.35); background: linear-gradient(180deg, rgba(58,60,78,0.94), rgba(28,28,38,0.94)); }
-.btn.primary { border: 2px solid var(--blue); box-shadow: 0 0 18px rgba(61,139,255,0.45), inset 0 1px 0 rgba(255,255,255,0.08); }
+.btn.primary { border: 2px solid #f2b440; box-shadow: 0 0 18px rgba(255,180,60,0.4), inset 0 1px 0 rgba(255,255,255,0.08); }
 .keys { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 10px 14px; font-size: 12.5px; color: #d8d4de; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
 .keys span { margin: 0 7px; }
 .keys b { color: var(--text); font-weight: 600; margin-right: 5px; }
@@ -91,6 +93,12 @@ export const CSS = `
 .help .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; margin-bottom: 18px; font-size: 14px; color: #c9c5d2; }
 .kbd { display: inline-block; padding: 2px 8px; margin-right: 8px; border-radius: 5px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); color: var(--text); font-weight: 600; font-size: 13px; }
 .help .close { text-align: center; font-size: 13px; color: var(--dim); }
+.help p.credits { font-size: 14px; color: #c9c5d2; margin-bottom: 14px; }
+.vol { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px 0 16px; font-size: 14px; color: #c9c5d2; pointer-events: auto; }
+.pause .vol { margin: 16px 0 0; }
+.vol span { font-weight: 600; color: var(--text); }
+.vol input { width: 180px; accent-color: var(--ore); cursor: pointer; }
+.vol em { font-style: normal; min-width: 76px; text-align: left; color: var(--dim); }
 .stats { display: flex; gap: 0; padding: 14px 6px; margin-bottom: 26px; }
 .stats div { width: 140px; text-align: center; }
 .stats .v { font-size: 22px; font-weight: 600; margin-top: 6px; }

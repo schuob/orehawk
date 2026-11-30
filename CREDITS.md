@@ -12,8 +12,10 @@
 - [@types/three](https://github.com/DefinitelyTyped/DefinitelyTyped) and
   [@types/node](https://github.com/DefinitelyTyped/DefinitelyTyped), MIT License.
 
-## Art, sound and fonts
+## Art, music, sound and fonts
 
-All models, terrain, effects and sounds are generated in code for this project.
+Music and sound effects: original, generated in code for Orehawk.
+
+All models, terrain, effects, music and sounds are generated in code for this project.
 No external images, 3D models, sound files or fonts are bundled. The interface
 uses the system font of the player's device.

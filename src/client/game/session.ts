@@ -20,7 +20,7 @@ export class GameSession {
   readonly loop: FixedLoop;
   readonly keyboard = new KeyboardController();
   readonly interp = new Interp();
-  readonly ui: HudState = { buyOpen: false, paused: false, soundOn: false, toast: '', toastOn: false, view: new Float32Array(8) };
+  readonly ui: HudState = { buyOpen: false, paused: false, soundOn: false, musicOn: true, toast: '', toastOn: false, view: new Float32Array(8) };
   /** Cursor position in normalised device coordinates, and whether it is over the game view. */
   readonly pointer = { nx: 0, ny: 0, inside: false };
   frozen = false;
@@ -103,7 +103,7 @@ export class GameSession {
     }
   }
 
-  private toast(msg: string): void {
+  toast(msg: string): void {
     this.ui.toast = msg;
     this.toastUntil = this.clock + 2.5;
   }
@@ -141,6 +141,7 @@ export class GameSession {
     if (!this.ui.paused && !this.frozen) this.loop.advance(dt * 1000);
     this.ui.toastOn = this.clock < this.toastUntil;
     this.ui.soundOn = this.audio.enabled;
+    this.ui.musicOn = this.audio.music.enabled;
   }
 
   get alpha(): number {

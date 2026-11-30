@@ -4,7 +4,7 @@ import type { World } from '../../sim/sim';
 import type { Bullet, Side } from '../../sim/types';
 import type { Sfx } from '../audio/sfx';
 import { type Interp, type Vec2, craftKey, toW } from '../game/interp';
-import { Bars, Beams, Particles, glowTexture, puffTexture } from './fx';
+import { Bars, Beams, Debris, Particles, Sparks, glowTexture, puffTexture } from './fx';
 import { type CraftModel, type HQModel, ORE, type RigModel, TEAM, TEAM_HI, UNIT_HOVER, UNIT_TOP_Y, type UnitGeos, craftModel, hqModel, rigModel, sideHex, unitMaterial } from './models';
 import type { TerrainBuild } from './terrain';
 
@@ -20,6 +20,23 @@ interface Known {
   type: UnitType;
   side: Side;
   carried: boolean;
+  hp: number;
+}
+
+/** Seconds a damage flash lasts on units and crafts. */
+const FLASH_TIME = 0.2;
+
+/** Adds a per-instance damage flash (emissive pulse, white fading to red) to the shared unit material. */
+function addFlash(mat: THREE.MeshStandardMaterial): void {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aFlash;\nvarying float vFlash;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlash = aFlash;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vFlash;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += mix(vec3(1.0, 0.18, 0.1), vec3(1.0, 0.95, 0.9), vFlash) * vFlash * 2.4;');
+  };
+  mat.customProgramCacheKey = () => 'unit-flash';
 }
 
 interface Shot {
@@ -74,7 +91,20 @@ export class GameView {
   private crafts: CraftModel[];
   readonly glow: Particles;
   readonly smoke: Particles;
+  readonly sparks: Sparks;
+  readonly debris: Debris;
   private beams: Beams;
+  /** 1 with full effects, lower in low-effects mode: scales particle counts. */
+  private fxScale = 1;
+  /** Screen-shake trauma, 0 to 1; the offset grows with its square. */
+  private trauma = 0;
+  /** Red vignette level when the player's craft is hit, 0 to 1. */
+  hurt = 0;
+  private hitAt = new Map<number, number>();
+  private craftHp = [0, 0];
+  private craftHit = [-9, -9];
+  private craftMats: THREE.MeshStandardMaterial[][] = [[], []];
+  private camAt = new THREE.Vector3();
   private bars: Bars;
   private known = new Map<number, Known>();
   private face = new Map<number, number>();
@@ -142,7 +172,10 @@ export class GameView {
     this.scene.add(this.flash);
 
     const mat = unitMaterial();
-    const make = (geo: THREE.BufferGeometry, n: number): THREE.InstancedMesh => {
+    addFlash(mat);
+    const make = (geo0: THREE.BufferGeometry, n: number): THREE.InstancedMesh => {
+      const geo = geo0.clone();
+      geo.setAttribute('aFlash', new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage));
       const m = new THREE.InstancedMesh(geo, mat, n);
       m.setColorAt(0, this.teamColor[0] ?? new THREE.Color());
       m.count = 0;
@@ -163,12 +196,57 @@ export class GameView {
     this.marks.renderOrder = 3;
     this.scene.add(this.marks);
     this.crafts = [craftModel(0, geos), craftModel(1, geos)];
-    for (const c of this.crafts) this.scene.add(c.group);
+    this.crafts.forEach((c, i) => {
+      this.scene.add(c.group);
+      // Materials that flash when the craft is hit: the non-glowing hull parts.
+      const mats = new Set<THREE.MeshStandardMaterial>();
+      for (const part of [c.dart, c.walker]) {
+        part.traverse((o) => {
+          const m = (o as THREE.Mesh).material;
+          if (m instanceof THREE.MeshStandardMaterial && m.emissive.getHex() === 0) mats.add(m);
+        });
+      }
+      this.craftMats[i] = [...mats];
+    });
     this.glow = new Particles(1400, glowTexture(), true, 400);
     this.smoke = new Particles(900, puffTexture(), false, 16);
-    this.beams = new Beams(320);
+    this.sparks = new Sparks(700);
+    this.debris = new Debris(260, this.glow, this.smoke);
+    this.beams = new Beams(1100);
     this.bars = new Bars(600);
-    this.scene.add(this.smoke.mesh, this.glow.mesh, this.beams.mesh, this.bars.mesh);
+    this.scene.add(this.debris.mesh, this.smoke.mesh, this.glow.mesh, this.beams.mesh, this.bars.mesh);
+  }
+
+  /** Low effects: fewer particles (bloom is switched off by the app). */
+  setLowEffects(low: boolean): void {
+    this.fxScale = low ? 0.35 : 1;
+    this.glow.limit = Math.round(1400 * (low ? 0.4 : 1));
+    this.smoke.limit = Math.round(900 * (low ? 0.4 : 1));
+    this.sparks.limit = Math.round(700 * (low ? 0.3 : 1));
+    this.debris.limit = Math.round(260 * (low ? 0.25 : 1));
+  }
+
+  /** Particle count scaled for the effects level, at least 1. */
+  private n(k: number): number {
+    return Math.max(1, Math.round(k * this.fxScale));
+  }
+
+  /** Shake the camera, fading with distance from the view centre. */
+  shake(amount: number, x: number, z: number): void {
+    const d = Math.hypot(x - this.target.x, z - this.target.z);
+    const k = Math.max(0, 1 - d / 24);
+    this.trauma = Math.min(1, this.trauma + amount * k);
+  }
+
+  /** Puff of dust spreading along the ground. */
+  private dustRing(x: number, z: number, count: number, speed: number): void {
+    const gy = this.ground(x, z);
+    const n = this.n(count);
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + Math.random() * 0.3;
+      const sp = speed * (0.8 + Math.random() * 0.4);
+      this.smoke.emit(x + Math.cos(a) * 0.3, gy + 0.12, z + Math.sin(a) * 0.3, { vx: Math.cos(a) * sp, vy: 0.25 + Math.random() * 0.2, vz: Math.sin(a) * sp, life: 0.8 + Math.random() * 0.4, s0: 0.35, s1: 1.25, color: 0xa8a2b2, alpha: 0.5, drag: 2.6, spin: (Math.random() - 0.5) * 2 });
+    }
   }
 
   attachTerrain(): void {
@@ -191,11 +269,18 @@ export class GameView {
     this.shots = [];
     this.glow.clear();
     this.smoke.clear();
+    this.sparks.clear();
+    this.debris.clear();
+    this.hitAt.clear();
+    this.trauma = 0;
+    this.hurt = 0;
+    this.craftHp = [world.state.crafts[0].hp, world.state.crafts[1].hp];
+    this.craftHit = [-9, -9];
     this.craftAlt = [FLY_ALT, FLY_ALT];
     this.craftMode = ['fly', 'fly'];
     this.carrying = [null, null];
     this.snap = true;
-    for (const u of world.state.units) this.known.set(u.id, { x: toW(u.x), z: toW(u.y), type: u.type, side: u.side, carried: u.state === 'carried' });
+    for (const u of world.state.units) this.known.set(u.id, { x: toW(u.x), z: toW(u.y), type: u.type, side: u.side, carried: u.state === 'carried', hp: u.hp });
   }
 
   viewQuad(out: Float32Array): void {
@@ -262,11 +347,29 @@ export class GameView {
     return Math.max(0, 1 - d / 26);
   }
 
-  explode(x: number, y: number, z: number, size: number, sound = true): void {
+  explode(x: number, y: number, z: number, size: number, sound = true, tint = 0x4a4752): void {
     if (sound) this.audio?.explosion(size, this.vol(x, z));
+    this.shake(0.14 * size, x, z);
     if (!this.inView(x, z, 6)) return;
     const g = this.glow;
-    g.emit(x, y + 0.2, z, { life: 0.2, s0: 2.2 * size, s1: 4.2 * size, color: 0xfff4d6, alpha: 0.9 });
+    const gy = this.ground(x, z);
+    // With bloom the flash glows on its own, so the sprite is kept small and short.
+    g.emit(x, y + 0.2, z, { life: 0.16, s0: 1.8 * size, s1: 3.2 * size, color: 0xfff4d6, alpha: 0.6 });
+    // Debris: chunks that arc out, tumble, bounce and trail embers.
+    const chunks = this.n(4 + Math.round(size * 5));
+    for (let i = 0; i < chunks; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (1.6 + Math.random() * 3.2) * Math.min(1.4, size);
+      this.debris.emit(x, y + 0.35, z, Math.cos(a) * sp, 4 + Math.random() * 4.5, Math.sin(a) * sp, (0.07 + Math.random() * 0.08) * Math.min(1.5, size), i % 3 === 0 ? tint : 0x3a3842, gy, i % 2 === 0 ? 0.5 + Math.random() * 0.5 : 0);
+    }
+    // Embers: small glowing bits that float out and drift down.
+    const embers = this.n(8 + size * 8);
+    for (let i = 0; i < embers; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (0.6 + Math.random() * 1.8) * size;
+      g.emit(x, y + 0.4, z, { vx: Math.cos(a) * sp, vy: 1.5 + Math.random() * 2.5, vz: Math.sin(a) * sp, life: 0.9 + Math.random() * 0.9, s0: 0.16, s1: 0.05, color: i % 3 ? 0xff9a3a : 0xffd27a, grav: 2.6, drag: 1.4, delay: 0.05 + Math.random() * 0.1 });
+    }
+    this.sparks.burst(x, y + 0.3, z, this.n(12 + size * 10), 7 * Math.min(1.5, size), 6, 0xffb040, gy + 0.03, 0.55);
     for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = Math.random() * 0.35 * size;
@@ -283,12 +386,7 @@ export class GameView {
         drag: 2,
       });
     }
-    for (let i = 0; i < 14; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = (2.5 + Math.random() * 3.5) * Math.min(1.5, size);
-      g.emit(x, y + 0.3, z, { vx: Math.cos(a) * sp, vy: 2 + Math.random() * 4, vz: Math.sin(a) * sp, life: 0.5 + Math.random() * 0.4, s0: 0.2, s1: 0.08, color: 0xffd27a, grav: 9 });
-    }
-    const puffs = 4 + Math.round(size * 3);
+    const puffs = this.n(4 + Math.round(size * 3));
     for (let i = 0; i < puffs; i++) {
       this.smoke.emit(x + (Math.random() - 0.5) * 0.6 * size, y + 0.3 + Math.random() * 0.3, z + (Math.random() - 0.5) * 0.6 * size, {
         vx: 0.25 + Math.random() * 0.3,
@@ -305,7 +403,7 @@ export class GameView {
       });
     }
     this.flash.position.set(x, y + 1.2, z);
-    this.flashLevel = Math.max(this.flashLevel, 30 * size);
+    this.flashLevel = Math.max(this.flashLevel, 20 * size);
   }
 
   onTick(world: World): void {
@@ -315,10 +413,20 @@ export class GameView {
       seen.add(u.id);
       const x = toW(u.x);
       const z = toW(u.y);
-      if (!this.known.has(u.id) && this.inView(x, z)) {
+      const prev = this.known.get(u.id);
+      if (!prev && this.inView(x, z)) {
         this.glow.emit(x, this.ground(x, z) + 0.5, z, { life: 0.6, s0: 0.4, s1: 2.2, color: TEAM_HI[u.side], alpha: 0.9 });
       }
-      this.known.set(u.id, { x, z, type: u.type, side: u.side, carried: u.state === 'carried' });
+      if (prev && u.hp < prev.hp) {
+        this.hitAt.set(u.id, this.fxTime);
+        if (u.type === 'crawler') this.shake(0.08, x, z);
+      }
+      if (prev) {
+        prev.x = x;
+        prev.z = z;
+        prev.carried = u.state === 'carried';
+        prev.hp = u.hp;
+      } else this.known.set(u.id, { x, z, type: u.type, side: u.side, carried: u.state === 'carried', hp: u.hp });
     }
     for (const [id, k] of this.known) {
       if (seen.has(id)) continue;
@@ -326,6 +434,7 @@ export class GameView {
       this.face.delete(id);
       this.aim.delete(id);
       this.lastDust.delete(id);
+      this.hitAt.delete(id);
       if (k.carried) continue;
       const y = this.ground(k.x, k.z);
       const rig = state.structures.find((s) => s.kind === 'rig' && Math.abs(toW(s.x) - k.x) < 0.9 && Math.abs(toW(s.y) - k.z) < 0.9);
@@ -334,7 +443,7 @@ export class GameView {
         this.glow.emit(k.x, y + 0.5, k.z, { life: 0.5, s0: 0.4, s1: 1.6, color: TEAM[k.side], alpha: 0.9 });
         for (let i = 0; i < 6; i++) this.glow.emit(k.x, y + 0.4, k.z, { vx: (Math.random() - 0.5) * 0.8, vy: 2 + Math.random() * 1.5, vz: (Math.random() - 0.5) * 0.8, life: 0.6, s0: 0.22, s1: 0.06, color: TEAM_HI[k.side], delay: i * 0.04 });
       } else {
-        this.explode(k.x, y + 0.3, k.z, k.type === 'drone' ? 0.6 : k.type === 'scout' ? 0.8 : 1.15);
+        this.explode(k.x, y + 0.3, k.z, k.type === 'drone' ? 0.6 : k.type === 'scout' ? 0.8 : 1.15, true, TEAM[k.side]);
       }
     }
     for (const s of state.shots) {
@@ -353,6 +462,7 @@ export class GameView {
         }
       }
       const flak = shooter?.type === 'flak';
+      if (shooter?.type === 'crawler') this.shake(0.06, toW(s.x1), toW(s.y1));
       const x1 = toW(s.x1);
       const z1 = toW(s.y1);
       const y1 = this.ground(x1, z1) + (flak ? 1.15 : 0.5);
@@ -368,6 +478,8 @@ export class GameView {
         this.flakBurst(x1, y1, z1, x2, y2, z2);
       } else {
         this.glow.emit(x2, y2, z2, { life: 0.16, s0: 0.7, s1: 0.2, color: 0xfff2c2 });
+        const big = shooter?.type === 'crawler';
+        this.sparks.burst(x2, y2, z2, this.n(big ? 9 : 4), big ? 5 : 3.5, 3.5, s.side === 0 ? 0x8cc4ff : 0xffa070, atCraft ? y2 - 3 : this.ground(x2, z2) + 0.03, 0.32);
         this.audio?.laser(this.vol(x2, z2) * 0.8);
       }
     }
@@ -376,9 +488,10 @@ export class GameView {
       if (live.has(b)) continue;
       this.bulletsSeen.delete(b);
       if (ttl > 1 && this.inView(x, z)) {
-        const by = Math.max(this.ground(x, z) + 0.3, y);
+        const gy = this.ground(x, z);
+        const by = Math.max(gy + 0.3, y);
         this.glow.emit(x, by, z, { life: 0.18, s0: 0.8, s1: 0.2, color: 0xffcf5a });
-        for (let i = 0; i < 4; i++) this.glow.emit(x, by, z, { vx: (Math.random() - 0.5) * 4, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 4, life: 0.3, s0: 0.14, s1: 0.05, color: 0xffe08a, grav: 8 });
+        this.sparks.burst(x, by, z, this.n(6), 4, 3.5, 0xffc040, gy + 0.03, 0.35);
       }
     }
     for (const b of state.bullets) {
@@ -400,7 +513,17 @@ export class GameView {
     for (const e of state.events) {
       if (e.kind === 'craftDown') {
         const p = this.craftPos[e.side] ?? [0, 0, 0];
-        this.explode(p[0], p[1], p[2], 1.7);
+        this.explode(p[0], p[1], p[2], 1.7, true, TEAM[e.side]);
+        // The wreck breaks into big burning pieces that fall trailing smoke.
+        const gy = this.ground(p[0], p[2]);
+        for (let k = 0; k < this.n(5); k++) {
+          const a = Math.random() * Math.PI * 2;
+          this.debris.emit(p[0], p[1], p[2], Math.cos(a) * 2.2, 1 + Math.random() * 2, Math.sin(a) * 2.2, 0.17 + Math.random() * 0.08, k % 2 ? TEAM[e.side] : 0x2a2b36, gy, 1.6);
+        }
+        if (e.side === 0) {
+          this.trauma = Math.min(1, this.trauma + 0.85);
+          this.hurt = 1;
+        } else this.shake(0.5, p[0], p[2]);
       } else if (e.kind === 'captured') {
         const s = state.structures.find((st) => st.id === e.structureId);
         if (s) {
@@ -430,20 +553,26 @@ export class GameView {
     state.crafts.forEach((c, i) => {
       const mode = c.respawn > 0 ? 'down' : c.mode;
       const p = this.craftPos[i] ?? [0, 0, 0];
-      if (mode !== this.craftMode[i] && mode !== 'down' && this.craftMode[i] !== 'down' && this.inView(p[0], p[2])) {
-        const gy = this.ground(p[0], p[2]);
-        for (let k = 0; k < 10; k++) {
-          const a = (k / 10) * Math.PI * 2;
-          this.smoke.emit(p[0], gy + 0.15, p[2], { vx: Math.cos(a) * 2.2, vy: 0.3, vz: Math.sin(a) * 2.2, life: 0.9, s0: 0.4, s1: 1.3, color: 0xa8a2b2, alpha: 0.55, drag: 2.5 });
+      if (mode !== this.craftMode[i] && mode !== 'down' && this.craftMode[i] !== 'down' && this.inView(p[0], p[2])) this.dustRing(p[0], p[2], 12, 2.4);
+      this.craftMode[i] = mode;
+      const was = this.carrying[i];
+      const dropped = c.carrying === null && was !== null && was !== undefined && mode !== 'down';
+      if (i === 0) {
+        if (c.carrying !== null && was === null) this.audio?.pickup();
+        else if (dropped) this.audio?.drop();
+      }
+      if (dropped && this.inView(p[0], p[2])) this.dustRing(p[0], p[2], 9, 1.8);
+      this.carrying[i] = c.carrying;
+      // Damage: flash the hull, throw sparks, and for the player shake and redden the screen.
+      if (c.respawn === 0 && c.hp < (this.craftHp[i] ?? 0)) {
+        this.craftHit[i] = this.fxTime;
+        if (this.inView(p[0], p[2])) this.sparks.burst(p[0], p[1], p[2], this.n(5), 4, 2.5, 0xffd080, this.ground(p[0], p[2]) + 0.03, 0.35);
+        if (i === 0) {
+          this.trauma = Math.min(1, this.trauma + 0.2);
+          this.hurt = Math.min(1, this.hurt + 0.55);
         }
       }
-      this.craftMode[i] = mode;
-      if (i === 0) {
-        const was = this.carrying[0];
-        if (c.carrying !== null && was === null) this.audio?.pickup();
-        else if (c.carrying === null && was !== null && mode !== 'down') this.audio?.drop();
-      }
-      this.carrying[i] = c.carrying;
+      this.craftHp[i] = c.respawn > 0 ? CRAFT.hp : c.hp;
     });
   }
 
@@ -472,7 +601,13 @@ export class GameView {
       const sp = 2 + Math.random() * 2.5;
       g.emit(x2, y2, z2, { vx: Math.cos(a) * sp, vy: (Math.random() - 0.3) * 3, vz: Math.sin(a) * sp, life: 0.3 + Math.random() * 0.2, s0: 0.16, s1: 0.05, color: 0xffd27a, grav: 6, delay });
     }
-    for (let i = 0; i < 3; i++) {
+    // A thin smoke trail along the shell's path.
+    const trail = this.n(4);
+    for (let i = 1; i <= trail; i++) {
+      const f = i / (trail + 1);
+      this.smoke.emit(x1 + (x2 - x1) * f, y1 + (y2 - y1) * f, z1 + (z2 - z1) * f, { vy: 0.25, life: 0.6 + f * 0.3, s0: 0.12, s1: 0.45, color: 0x8a8594, alpha: 0.4, delay: f * delay });
+    }
+    for (let i = 0; i < this.n(3); i++) {
       this.smoke.emit(x2 + (Math.random() - 0.5) * 0.5, y2 + (Math.random() - 0.5) * 0.3, z2 + (Math.random() - 0.5) * 0.5, {
         vx: 0.2,
         vy: 0.15,
@@ -544,6 +679,23 @@ export class GameView {
     this.sun.position.copy(this.target).add(this.sunOffset);
     this.sun.target.position.set(this.target.x, 0, this.target.z - 3);
     this.sun.target.updateMatrixWorld();
+    // Screen shake: a jittery offset that grows with trauma squared, capped.
+    this.trauma = Math.max(0, this.trauma - dt * 1.5);
+    this.hurt = Math.max(0, this.hurt - dt * 2.2);
+    if (this.trauma > 0) {
+      const amp = this.trauma * this.trauma * 0.55;
+      const ft = this.fxTime;
+      const ox = amp * (Math.sin(ft * 53.1) * 0.6 + Math.sin(ft * 21.7 + 1.3) * 0.4);
+      const oy = amp * 0.5 * (Math.sin(ft * 47.3 + 2.1) * 0.6 + Math.sin(ft * 17.9) * 0.4);
+      const oz = amp * (Math.sin(ft * 41.9 + 0.7) * 0.6 + Math.sin(ft * 25.3 + 2.9) * 0.4);
+      cam.position.x += ox;
+      cam.position.y += oy;
+      cam.position.z += oz;
+      this.camAt.copy(this.target);
+      this.camAt.x += ox * 0.8;
+      this.camAt.z += oz * 0.8;
+      cam.lookAt(this.camAt);
+    }
     this.flashLevel *= Math.exp(-dt * 9);
     this.flash.intensity = this.flashLevel;
 
@@ -552,8 +704,10 @@ export class GameView {
     this.renderShots(world, alpha);
     state.crafts.forEach((_c, i) => this.renderCraft(world, interp, i, alpha, dt, t));
 
+    this.debris.update(dt);
     this.glow.update(dt);
     this.smoke.update(dt);
+    this.sparks.update(dt, this.beams);
     this.beams.flush();
     this.bars.flush();
   }
@@ -641,6 +795,9 @@ export class GameView {
       const mesh = this.body[u.type];
       const i = counts[u.type]++;
       if (i >= mesh.instanceMatrix.count) continue;
+      const hit = this.hitAt.get(u.id);
+      const flash = hit === undefined ? 0 : Math.max(0, 1 - (this.fxTime - hit) / FLASH_TIME);
+      flashArr(mesh)[i] = flash;
       this.q.setFromAxisAngle(this.up, ang);
       this.pos.set(x, y, z);
       const s = US * (u.state === 'waiting' ? 0.92 + 0.05 * Math.sin(t * 4) : 1);
@@ -657,6 +814,7 @@ export class GameView {
         this.m4.compose(this.pos, this.q, this.sc);
         top.setMatrixAt(j, this.m4);
         top.setColorAt(j, this.teamColor[u.side] ?? this.teamColor[0]!);
+        flashArr(top)[j] = flash;
       }
       if (moving && u.type !== 'drone') this.emitTrail(u.id, x, gy, z, ang, u.type === 'scout' ? 0.07 : 0.12, u.type === 'scout' ? 0.8 : 1.1);
       if (u.state === 'waiting' && u.side === 0 && marks < 160) {
@@ -734,6 +892,8 @@ export class GameView {
     const p = interp.get(craftKey(i), c.x, c.y, alpha, this.v2);
     const x = p.x;
     const z = p.z;
+    const fl = Math.max(0, 1 - (this.fxTime - (this.craftHit[i] ?? -9)) / FLASH_TIME);
+    for (const m of this.craftMats[i] ?? []) m.emissive.setRGB(fl * (0.9 + fl * 0.6), fl * fl * 1.2, fl * fl * 1.1);
     const d = interp.delta(craftKey(i), this.d2);
     const speed = Math.hypot(d.x, d.z) / toW(CRAFT.flySpeed);
     const aimYaw = i === 0 ? this.playerAimYaw : null;
@@ -782,6 +942,7 @@ export class GameView {
         this.glow.draw(tailX + ox, ty, tailZ + oz, 0.75, col, 0.9);
       }
       if (moving) this.emitTrailGlow(i, tailX - ca * 0.6, ty, tailZ - sa * 0.6, col);
+      this.damageSmoke(i, c.hp / CRAFT.hp, tailX, ty + 0.1, tailZ);
     } else {
       const walking = speed > 0.05;
       v.walker.rotation.y = yaw;
@@ -807,6 +968,18 @@ export class GameView {
     }
   }
 
+  /** Damaged crafts trail smoke, thicker and with embers as the hull drops. */
+  private damageSmoke(i: number, hull: number, x: number, y: number, z: number): void {
+    if (hull >= 0.5) return;
+    const key = -30 - i;
+    const interval = (0.03 + hull * 0.12) / Math.max(0.35, this.fxScale);
+    if (this.fxTime - (this.lastDust.get(key) ?? -1e9) < interval) return;
+    this.lastDust.set(key, this.fxTime);
+    const dark = hull < 0.25;
+    this.smoke.emit(x + (Math.random() - 0.5) * 0.2, y, z + (Math.random() - 0.5) * 0.2, { vx: 0.15, vy: 0.6, life: 1.1 + Math.random() * 0.5, s0: 0.25, s1: dark ? 1.2 : 0.9, color: dark ? 0x1d1c22 : 0x4a4752, alpha: dark ? 0.8 : 0.6, spin: (Math.random() - 0.5) * 2, drag: 0.6 });
+    if (dark && Math.random() < 0.5) this.glow.emit(x, y, z, { vy: 0.5, life: 0.3, s0: 0.35, s1: 0.1, color: 0xff7a24, alpha: 0.9 });
+  }
+
   private emitTrailGlow(i: number, x: number, y: number, z: number, col: number): void {
     const key = -20 - i;
     if (this.fxTime - (this.lastDust.get(key) ?? -1e9) < 0.03) return;
@@ -830,8 +1003,18 @@ function angDiff(a: number, b: number): number {
   return d;
 }
 
+function flashArr(m: THREE.InstancedMesh): Float32Array {
+  return (m.geometry.getAttribute('aFlash') as THREE.InstancedBufferAttribute).array as Float32Array;
+}
+
 function finish(m: THREE.InstancedMesh, n: number): void {
   m.count = n;
+  const fa = m.geometry.getAttribute('aFlash') as THREE.InstancedBufferAttribute | undefined;
+  if (fa) {
+    fa.clearUpdateRanges();
+    fa.addUpdateRange(0, Math.max(1, n));
+    fa.needsUpdate = true;
+  }
   m.instanceMatrix.clearUpdateRanges();
   m.instanceMatrix.addUpdateRange(0, Math.max(1, n) * 16);
   m.instanceMatrix.needsUpdate = true;
