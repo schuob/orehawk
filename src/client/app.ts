@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { Difficulty } from '../sim/ai';
@@ -13,6 +12,7 @@ import { EndMenu, type EndData, TitleMenu } from './hud/menus';
 import { CSS } from './hud/styles';
 import { FX_BOOST } from './render/fx';
 import { GameView } from './render/game-view';
+import { PixelScenePass } from './render/pixel-pass';
 import { renderUnitIcons } from './render/icons';
 import { type UnitGeos, unitGeometries } from './render/models';
 import { type TerrainBuild, buildTerrain } from './render/terrain';
@@ -81,7 +81,8 @@ export class App {
   private hurtShown = '';
   private mouse = { x: 0, y: 0 };
   private composer: EffectComposer;
-  private renderPass: RenderPass;
+  private renderPass: PixelScenePass;
+  private sanitize: ShaderPass;
   readonly bloom: UnrealBloomPass;
   /** Low effects: no bloom, fewer particles. Toggled with F, remembered. */
   lowFx = loadFlag(LOW_FX_KEY);
@@ -118,10 +119,13 @@ export class App {
     // pixels only, then tone mapping and colour conversion in the output pass.
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, rt);
-    this.renderPass = new RenderPass(this.titleView.scene, this.titleView.camera);
+    // The scene pass draws the world at full res, units/craft/buildings in the
+    // half-res pixel layer with a dark outline, then effects at full res on top.
+    this.renderPass = new PixelScenePass(this.titleView.scene, this.titleView.camera);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
+    this.sanitize = new ShaderPass(SanitizeShader);
     this.composer.addPass(this.renderPass);
-    this.composer.addPass(new ShaderPass(SanitizeShader));
+    this.composer.addPass(this.sanitize);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.applyLowFx();
@@ -209,6 +213,8 @@ export class App {
     }
     this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
+    // Pixel-layer blocks are 2 CSS px on every screen, so the art looks the same at 1x and 2x.
+    this.renderPass.factor = Math.max(1, Math.round(2 * pr));
     // Bloom is a soft halo, so it doesn't need Retina resolution: run it at CSS
     // pixel size (its blur chain starts at half that). The scene stays full-res.
     this.bloom.setSize(w, h);
@@ -218,6 +224,8 @@ export class App {
 
   private applyLowFx(): void {
     FX_BOOST.value = this.lowFx ? 1 : BLOOM.boost;
+    this.bloom.enabled = !this.lowFx;
+    this.sanitize.enabled = !this.lowFx;
     this.gameView.setLowEffects(this.lowFx);
   }
 
@@ -232,12 +240,8 @@ export class App {
     if (this.screen?.kind === 'game') this.screen.session.toast(this.lowFx ? 'Low effects on (F)' : 'Full effects on (F)');
   }
 
-  /** Render a scene, through bloom unless low effects is on. */
+  /** Render a scene: pixel layer always; bloom unless low effects is on. */
   render(scene: THREE.Scene, camera: THREE.Camera): void {
-    if (this.lowFx) {
-      this.renderer.render(scene, camera);
-      return;
-    }
     this.renderPass.scene = scene;
     this.renderPass.camera = camera;
     this.composer.render();

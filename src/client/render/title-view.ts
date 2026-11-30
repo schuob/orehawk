@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { Particles, glowTexture } from './fx';
 import { type CraftModel, type UnitGeos, craftModel, planetGeometry } from './models';
+import { LAYER, lightAllLayers } from './pixel-pass';
 import { type TerrainBuild, rng } from './terrain';
+import { VW } from './vox-craft';
+
+/** The voxel jet's nozzles: 13 voxels behind its centre, 1.5 either side. */
+const NOZZLE_BACK = 13 * VW;
+const NOZZLE_SIDE = 1.5 * VW;
 
 export class TitleView {
   readonly scene = new THREE.Scene();
@@ -48,6 +54,7 @@ export class TitleView {
     this.sun.shadow.bias = -0.001;
     this.sun.shadow.normalBias = 0.04;
     this.scene.add(this.hemi, this.sun, this.sun.target);
+    lightAllLayers(this.hemi, this.sun);
 
     const R = rng(99);
     const starPos = new Float32Array(900 * 3);
@@ -60,6 +67,8 @@ export class TitleView {
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     const stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.85 }));
+    // Effects layer: drawn last, depth-tested, and kept out of the pixel pass's depth-only pre-pass.
+    stars.layers.set(LAYER.FX);
     this.scene.add(stars);
 
     this.planet = new THREE.Mesh(planetGeometry(), new THREE.MeshStandardMaterial({ color: 0xb0846a, flatShading: true, roughness: 0.9, fog: false }));
@@ -80,9 +89,9 @@ export class TitleView {
     }
 
     this.craft = craftModel(0, geos);
-    this.craft.group.traverse((o) => (o.castShadow = true));
     this.scene.add(this.craft.group);
     this.glow = new Particles(200, glowTexture(), true, 32);
+    this.glow.mesh.layers.set(LAYER.FX);
     this.scene.add(this.glow.mesh);
   }
 
@@ -125,13 +134,13 @@ export class TitleView {
     const ca = Math.cos(yaw);
     const sa = -Math.sin(yaw);
     if (this.mood !== 'lost') {
-      for (const off of [-0.14, 0.14]) {
+      for (const off of [-NOZZLE_SIDE, NOZZLE_SIDE]) {
         const ox = -sa * off;
         const oz = ca * off;
-        this.glow.draw(crX - ca * 0.45 + ox, crY, crZ - sa * 0.45 + oz, 0.7, 0x6fc8ff, 0.9);
-        this.glow.draw(crX - ca * 0.75 + ox, crY, crZ - sa * 0.75 + oz, 0.45, 0x3d8bff, 0.7);
+        this.glow.draw(crX - ca * NOZZLE_BACK + ox, crY, crZ - sa * NOZZLE_BACK + oz, 0.7, 0x6fc8ff, 0.9);
+        this.glow.draw(crX - ca * (NOZZLE_BACK + 0.3) + ox, crY, crZ - sa * (NOZZLE_BACK + 0.3) + oz, 0.45, 0x3d8bff, 0.7);
       }
-      if (Math.random() < 0.6) this.glow.emit(crX - ca * 0.8, crY, crZ - sa * 0.8, { vx: -ca * 2, vz: -sa * 2, life: 0.35, s0: 0.35, s1: 0.05, color: 0x6fc8ff, alpha: 0.6 });
+      if (Math.random() < 0.6) this.glow.emit(crX - ca * (NOZZLE_BACK + 0.35), crY, crZ - sa * (NOZZLE_BACK + 0.35), { vx: -ca * 2, vz: -sa * 2, life: 0.35, s0: 0.35, s1: 0.05, color: 0x6fc8ff, alpha: 0.6 });
     }
     this.glow.update(dt);
     this.hemi.color.setHex(this.mood === 'lost' ? 0xffb0a0 : 0xb8c0ff);

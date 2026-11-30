@@ -639,23 +639,32 @@ export class Debris {
   private col = new THREE.Color();
   private cols: Float32Array;
 
+  /**
+   * cubes: voxel-cube chunks of equal sides (for the pixel layer) instead of
+   * irregular rock shards.
+   */
   constructor(
     private cap: number,
     private glow: Particles,
     private smoke: Particles,
+    private cubes = false,
   ) {
     this.limit = cap;
-    const geo = new THREE.IcosahedronGeometry(1, 0);
-    // Squash it into an irregular shard.
-    const pos = geo.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const k = 0.75 + 0.35 * Math.abs(Math.sin(x * 3.1 + y * 1.7 + z * 2.3));
-      pos.setXYZ(i, x * k, y * k * 0.7, z * k);
+    let geo: THREE.BufferGeometry;
+    if (cubes) geo = new THREE.BoxGeometry(1, 1, 1);
+    else {
+      geo = new THREE.IcosahedronGeometry(1, 0);
+      // Squash it into an irregular shard.
+      const pos = geo.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const k = 0.75 + 0.35 * Math.abs(Math.sin(x * 3.1 + y * 1.7 + z * 2.3));
+        pos.setXYZ(i, x * k, y * k * 0.7, z * k);
+      }
+      geo.computeVertexNormals();
     }
-    geo.computeVertexNormals();
     const mat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.75, metalness: 0.2 });
     this.mesh = new THREE.InstancedMesh(geo, mat, cap);
     this.mesh.setColorAt(0, this.col);
@@ -687,9 +696,14 @@ export class Debris {
       this.r[i * 6 + k] = Math.random() * 6.28;
       this.r[i * 6 + 3 + k] = (Math.random() - 0.5) * 16;
     }
-    this.s[i * 3] = size * (0.7 + Math.random() * 0.6);
-    this.s[i * 3 + 1] = size * (0.6 + Math.random() * 0.5);
-    this.s[i * 3 + 2] = size * (0.7 + Math.random() * 0.6);
+    if (this.cubes) {
+      const k = size * (0.8 + Math.random() * 0.4);
+      this.s[i * 3] = this.s[i * 3 + 1] = this.s[i * 3 + 2] = k;
+    } else {
+      this.s[i * 3] = size * (0.7 + Math.random() * 0.6);
+      this.s[i * 3 + 1] = size * (0.6 + Math.random() * 0.5);
+      this.s[i * 3 + 2] = size * (0.7 + Math.random() * 0.6);
+    }
     this.a[i * 5] = 0;
     this.a[i * 5 + 1] = 1.6 + Math.random() * 1.1;
     this.a[i * 5 + 2] = floor;

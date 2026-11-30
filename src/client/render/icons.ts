@@ -1,16 +1,21 @@
 import * as THREE from 'three';
 import { UNIT_TYPES, type UnitType } from '../../sim/config';
 import { type UnitGeos, unitModel } from './models';
+import { LAYER } from './pixel-pass';
 
 export function renderUnitIcons(renderer: THREE.WebGLRenderer, geos: UnitGeos, ow = 160, oh = 112): Record<UnitType, string> {
   const w = ow * 2;
   const h = oh * 2;
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xd0d8ff, 0x403848, 1.4));
+  const hemi = new THREE.HemisphereLight(0xd0d8ff, 0x403848, 1.4);
   const sun = new THREE.DirectionalLight(0xffffff, 2.6);
   sun.position.set(-2, 4, 3);
-  scene.add(sun);
+  scene.add(hemi, sun);
+  // Voxel models live on the pixel layer; icons render them directly at full res.
+  hemi.layers.enableAll();
+  sun.layers.enableAll();
   const cam = new THREE.PerspectiveCamera(30, w / h, 0.1, 50);
+  cam.layers.set(LAYER.PIXEL);
   const rt = new THREE.WebGLRenderTarget(w, h, { colorSpace: THREE.SRGBColorSpace });
   const pixels = new Uint8Array(w * h * 4);
   const canvas = document.createElement('canvas');

@@ -5,13 +5,19 @@ import type { Bullet, Side } from '../../sim/types';
 import type { Sfx } from '../audio/sfx';
 import { type Interp, type Vec2, craftKey, toW } from '../game/interp';
 import { Bars, Beams, Debris, Particles, Sparks, glowTexture, puffTexture } from './fx';
-import { type CraftModel, type HQModel, ORE, type RigModel, TEAM, TEAM_HI, UNIT_HOVER, UNIT_TOP_Y, type UnitGeos, craftModel, hqModel, rigModel, sideHex, unitMaterial } from './models';
+import { type CraftModel, type HQModel, ORE, type RigModel, TEAM, TEAM_HI, US, type UnitGeos, craftModel, hqModel, rigModel, unitMaterial } from './models';
+import { LAYER, lightAllLayers, pixelInstanced } from './pixel-pass';
 import type { TerrainBuild } from './terrain';
+import { VW } from './vox-craft';
 
 const PITCH = (55 * Math.PI) / 180;
 const DIST = 33;
 const FLY_ALT = 2.4;
-const US = 1.45;
+/** Length of the cable the carried unit hangs from (world units). */
+const HANG = 1.6;
+/** Engine nozzles in the voxel jet: 13 voxels behind its centre, 1.5 either side. */
+const NOZZLE_BACK = 13 * VW;
+const NOZZLE_SIDE = 1.5 * VW;
 const UNIT_KINDS: UnitType[] = ['drone', 'scout', 'crawler', 'flak'];
 
 interface Known {
@@ -26,18 +32,6 @@ interface Known {
 /** Seconds a damage flash lasts on units and crafts. */
 const FLASH_TIME = 0.2;
 
-/** Adds a per-instance damage flash (emissive pulse, white fading to red) to the shared unit material. */
-function addFlash(mat: THREE.MeshStandardMaterial): void {
-  mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aFlash;\nvarying float vFlash;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlash = aFlash;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vFlash;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += mix(vec3(1.0, 0.18, 0.1), vec3(1.0, 0.95, 0.9), vFlash) * vFlash * 2.4;');
-  };
-  mat.customProgramCacheKey = () => 'unit-flash';
-}
 
 interface Shot {
   x1: number;
@@ -103,7 +97,6 @@ export class GameView {
   private hitAt = new Map<number, number>();
   private craftHp = [0, 0];
   private craftHit = [-9, -9];
-  private craftMats: THREE.MeshStandardMaterial[][] = [[], []];
   private camAt = new THREE.Vector3();
   private bars: Bars;
   private known = new Map<number, Known>();
@@ -134,7 +127,6 @@ export class GameView {
   private pos = new THREE.Vector3();
   private sc = new THREE.Vector3();
   private up = new THREE.Vector3(0, 1, 0);
-  private teamColor = [new THREE.Color(TEAM[0]), new THREE.Color(TEAM[1])];
   private markColor = new THREE.Color();
   private sunOffset = new THREE.Vector3(-13, 24, -9);
   private ray = new THREE.Raycaster();
@@ -154,7 +146,8 @@ export class GameView {
     this.scene.background = new THREE.Color(0x15141b);
     this.scene.fog = new THREE.Fog(0x15141b, 42, 85);
     this.camera = new THREE.PerspectiveCamera(36, 16 / 9, 1, 200);
-    this.scene.add(new THREE.HemisphereLight(0xc4ccff, 0x2c2634, 0.7));
+    const hemi = new THREE.HemisphereLight(0xc4ccff, 0x2c2634, 0.7);
+    this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(0xfff1de, 3.0);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -170,21 +163,19 @@ export class GameView {
     this.scene.add(this.sun, this.sun.target);
     this.flash = new THREE.PointLight(0xff9a40, 0, 12, 1.6);
     this.scene.add(this.flash);
+    lightAllLayers(hemi, this.sun, this.flash);
 
+    // Voxel units: one instanced mesh per body/turret for both teams (side and damage
+    // flash are per-instance attributes), on the pixel layer, with a shadow-only twin.
     const mat = unitMaterial();
-    addFlash(mat);
     const make = (geo0: THREE.BufferGeometry, n: number): THREE.InstancedMesh => {
       const geo = geo0.clone();
       geo.setAttribute('aFlash', new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage));
-      const m = new THREE.InstancedMesh(geo, mat, n);
-      m.setColorAt(0, this.teamColor[0] ?? new THREE.Color());
-      m.count = 0;
-      m.castShadow = true;
-      m.receiveShadow = true;
-      m.frustumCulled = false;
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.scene.add(m);
-      return m;
+      geo.setAttribute('iSide', new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage));
+      const { mesh, proxy } = pixelInstanced(geo, mat, n);
+      PROXIES.set(mesh, proxy);
+      this.scene.add(mesh, proxy);
+      return mesh;
     };
     this.body = { drone: make(geos.body.drone, 300), scout: make(geos.body.scout, 160), crawler: make(geos.body.crawler, 160), flak: make(geos.body.flak, 160) };
     this.tops = { crawler: make(geos.top.crawler, 160), flak: make(geos.top.flak, 160) };
@@ -196,24 +187,17 @@ export class GameView {
     this.marks.renderOrder = 3;
     this.scene.add(this.marks);
     this.crafts = [craftModel(0, geos), craftModel(1, geos)];
-    this.crafts.forEach((c, i) => {
-      this.scene.add(c.group);
-      // Materials that flash when the craft is hit: the non-glowing hull parts.
-      const mats = new Set<THREE.MeshStandardMaterial>();
-      for (const part of [c.dart, c.walker]) {
-        part.traverse((o) => {
-          const m = (o as THREE.Mesh).material;
-          if (m instanceof THREE.MeshStandardMaterial && m.emissive.getHex() === 0) mats.add(m);
-        });
-      }
-      this.craftMats[i] = [...mats];
-    });
+    for (const c of this.crafts) this.scene.add(c.group);
     this.glow = new Particles(1400, glowTexture(), true, 400);
     this.smoke = new Particles(900, puffTexture(), false, 16);
     this.sparks = new Sparks(700);
-    this.debris = new Debris(260, this.glow, this.smoke);
+    // Debris chunks are voxel cubes on the pixel layer, so they break up like the units;
+    // the fireball, embers and sparks stay smooth on the full-res effects layer.
+    this.debris = new Debris(260, this.glow, this.smoke, true);
+    this.debris.mesh.layers.set(LAYER.PIXEL);
     this.beams = new Beams(1100);
     this.bars = new Bars(600);
+    for (const m of [this.smoke.mesh, this.glow.mesh, this.beams.mesh, this.bars.mesh]) m.layers.set(LAYER.FX);
     this.scene.add(this.debris.mesh, this.smoke.mesh, this.glow.mesh, this.beams.mesh, this.bars.mesh);
   }
 
@@ -360,7 +344,7 @@ export class GameView {
     for (let i = 0; i < chunks; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = (1.6 + Math.random() * 3.2) * Math.min(1.4, size);
-      this.debris.emit(x, y + 0.35, z, Math.cos(a) * sp, 4 + Math.random() * 4.5, Math.sin(a) * sp, (0.07 + Math.random() * 0.08) * Math.min(1.5, size), i % 3 === 0 ? tint : 0x3a3842, gy, i % 2 === 0 ? 0.5 + Math.random() * 0.5 : 0);
+      this.debris.emit(x, y + 0.35, z, Math.cos(a) * sp, 4 + Math.random() * 4.5, Math.sin(a) * sp, (0.08 + Math.random() * 0.06) * Math.min(1.5, size), i % 3 === 0 ? tint : i % 3 === 1 ? 0xd8d2c4 : 0x3a3842, gy, i % 2 === 0 ? 0.5 + Math.random() * 0.5 : 0);
     }
     // Embers: small glowing bits that float out and drift down.
     const embers = this.n(8 + size * 8);
@@ -726,7 +710,7 @@ export class GameView {
           const rig = rigModel();
           rig.group.position.set(x, 0, z);
           v = { kind: 'rig', side: null, rig, group: rig.group };
-          this.setRigSide(rig, s.side);
+          rig.setSide(s.side);
           v.side = s.side;
         }
         this.scene.add(v.group);
@@ -738,13 +722,14 @@ export class GameView {
       const pulse = 0.5 + 0.5 * Math.sin(t * 3 + s.id);
       if (v.hq) {
         const side = s.side ?? 0;
-        this.glow.draw(x, 2.8, z, 1.1 + 0.5 * pulse, TEAM_HI[side], 0.8);
-        this.glow.draw(x, 2.8, z, 0.35, 0xffffff, 1);
+        const b = v.hq.beacon;
+        this.glow.draw(x + b.x, b.y, z + b.z, 0.9 + 0.45 * pulse, TEAM_HI[side], 0.8);
+        this.glow.draw(x + b.x, b.y, z + b.z, 0.3, 0xffffff, 1);
         const pct = Math.max(0, s.hp) / HQ_HP;
         this.bars.bar(x, 3.5, z, 2.2, pct, pct > 0.3 ? 0x62e07a : 0xff6a4a);
       } else if (v.rig) {
         if (v.side !== s.side) {
-          this.setRigSide(v.rig, s.side);
+          v.rig.setSide(s.side);
           v.side = s.side;
         }
         const r = v.rig;
@@ -761,13 +746,6 @@ export class GameView {
         }
       }
     }
-  }
-
-  private setRigSide(r: RigModel, side: Side | null): void {
-    const c = sideHex(side);
-    r.ring.color.setHex(c);
-    r.halo.color.setHex(c);
-    r.accent.emissive.setHex(c);
   }
 
   private renderUnits(world: World, interp: Interp, alpha: number, t: number): void {
@@ -790,7 +768,7 @@ export class GameView {
       }
       if (ang === undefined) ang = u.side === 0 ? 0 : Math.PI;
       const gy = this.ground(x, z);
-      let y = gy + UNIT_HOVER[u.type];
+      let y = gy + this.geos.hover[u.type];
       if (u.type === 'drone') y += Math.sin(t * 5 + u.id) * 0.05;
       const mesh = this.body[u.type];
       const i = counts[u.type]++;
@@ -804,16 +782,16 @@ export class GameView {
       this.sc.set(s, s, s);
       this.m4.compose(this.pos, this.q, this.sc);
       mesh.setMatrixAt(i, this.m4);
-      mesh.setColorAt(i, this.teamColor[u.side] ?? this.teamColor[0]!);
+      sideArr(mesh)[i] = u.side;
       if (u.type === 'crawler' || u.type === 'flak') {
         const top = this.tops[u.type];
         const j = topCounts[u.type]++;
         this.q.setFromAxisAngle(this.up, this.aim.get(u.id) ?? ang);
-        this.pos.set(x, y + UNIT_TOP_Y[u.type] * s, z);
+        this.pos.set(x, y + this.geos.topY[u.type] * s, z);
         this.sc.set(s, s, s);
         this.m4.compose(this.pos, this.q, this.sc);
         top.setMatrixAt(j, this.m4);
-        top.setColorAt(j, this.teamColor[u.side] ?? this.teamColor[0]!);
+        sideArr(top)[j] = u.side;
         flashArr(top)[j] = flash;
       }
       if (moving && u.type !== 'drone') this.emitTrail(u.id, x, gy, z, ang, u.type === 'scout' ? 0.07 : 0.12, u.type === 'scout' ? 0.8 : 1.1);
@@ -893,7 +871,7 @@ export class GameView {
     const x = p.x;
     const z = p.z;
     const fl = Math.max(0, 1 - (this.fxTime - (this.craftHit[i] ?? -9)) / FLASH_TIME);
-    for (const m of this.craftMats[i] ?? []) m.emissive.setRGB(fl * (0.9 + fl * 0.6), fl * fl * 1.2, fl * fl * 1.1);
+    v.material.emissive.setRGB(fl * (0.7 + fl * 0.4), fl * fl * 0.8, fl * fl * 0.75);
     const d = interp.delta(craftKey(i), this.d2);
     const speed = Math.hypot(d.x, d.z) / toW(CRAFT.flySpeed);
     const aimYaw = i === 0 ? this.playerAimYaw : null;
@@ -930,12 +908,13 @@ export class GameView {
       this.craftBank[i] = bank;
       v.dart.rotation.set(bank, yaw, speed > 0.2 ? -0.08 : 0, 'YXZ');
       const moving = speed > 0.2;
-      const tailX = x - ca * 0.5;
-      const tailZ = z - sa * 0.5;
-      const ty = y + bob + 0.02;
+      // Flames start at the voxel jet's two nozzles.
+      const tailX = x - ca * NOZZLE_BACK;
+      const tailZ = z - sa * NOZZLE_BACK;
+      const ty = y + bob;
       const len = moving ? 1.4 + Math.random() * 0.3 : 0.55 + Math.random() * 0.15;
       const col = i === 0 ? 0x6fc8ff : 0xff8a6a;
-      for (const off of [-0.16, 0.16]) {
+      for (const off of [-NOZZLE_SIDE, NOZZLE_SIDE]) {
         const ox = -sa * off;
         const oz = ca * off;
         this.beams.add(tailX + ox, ty, tailZ + oz, tailX + ox - ca * len, ty, tailZ + oz - sa * len, 0.22, col, 0.95);
@@ -958,13 +937,12 @@ export class GameView {
     v.cable.visible = !!carried && flying;
     v.carry.visible = !!carried && flying;
     if (carried && flying) {
-      const hang = 1.25;
-      v.cable.position.set(0, -hang / 2, 0);
-      v.cable.scale.set(1, hang - 0.15, 1);
-      v.carry.position.set(0, -hang - 0.45, 0);
-      v.carry.scale.setScalar(US * 0.9);
+      v.cable.position.set(0, -HANG / 2 - 0.1, 0);
+      v.cable.scale.set(1, HANG - 0.15, 1);
+      v.carry.position.set(0, -HANG - 0.45, 0);
       v.carry.rotation.y = yaw;
-      for (const ch of v.carry.children) ch.visible = ch.name === carried.type;
+      v.hook.position.y = 0.47;
+      for (const ch of v.carry.children) ch.visible = ch.name === carried.type || ch === v.hook;
     }
   }
 
@@ -1003,17 +981,27 @@ function angDiff(a: number, b: number): number {
   return d;
 }
 
+/** Shadow-only twins of the instanced unit meshes (they share instance matrices). */
+const PROXIES = new Map<THREE.InstancedMesh, THREE.InstancedMesh>();
+
 function flashArr(m: THREE.InstancedMesh): Float32Array {
   return (m.geometry.getAttribute('aFlash') as THREE.InstancedBufferAttribute).array as Float32Array;
 }
 
+function sideArr(m: THREE.InstancedMesh): Float32Array {
+  return (m.geometry.getAttribute('iSide') as THREE.InstancedBufferAttribute).array as Float32Array;
+}
+
 function finish(m: THREE.InstancedMesh, n: number): void {
   m.count = n;
-  const fa = m.geometry.getAttribute('aFlash') as THREE.InstancedBufferAttribute | undefined;
-  if (fa) {
-    fa.clearUpdateRanges();
-    fa.addUpdateRange(0, Math.max(1, n));
-    fa.needsUpdate = true;
+  const proxy = PROXIES.get(m);
+  if (proxy) proxy.count = n;
+  for (const name of ['aFlash', 'iSide']) {
+    const a = m.geometry.getAttribute(name) as THREE.InstancedBufferAttribute | undefined;
+    if (!a) continue;
+    a.clearUpdateRanges();
+    a.addUpdateRange(0, Math.max(1, n));
+    a.needsUpdate = true;
   }
   m.instanceMatrix.clearUpdateRanges();
   m.instanceMatrix.addUpdateRange(0, Math.max(1, n) * 16);
