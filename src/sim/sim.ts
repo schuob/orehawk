@@ -13,6 +13,7 @@ import {
   TILE,
   UNIT_MAX_POWER,
   UNITS,
+  orderAllowed,
   type OrderType,
   type UnitType,
 } from './config';
@@ -155,7 +156,8 @@ function applyCommand(world: World, craft: Craft, cmd: Command): void {
   const carried = craft.carrying === null ? undefined : state.units.find((u) => u.id === craft.carrying);
 
   if (cmd.order && carried) {
-    if (spend(state, side, ORDERS[cmd.order].cost)) carried.order = cmd.order;
+    // A unit only takes orders it can carry out (Claim is drone crews only).
+    if (orderAllowed(carried.type, cmd.order) && spend(state, side, ORDERS[cmd.order].cost)) carried.order = cmd.order;
   }
 
   if (cmd.toggleMode && !carried) {
@@ -591,10 +593,8 @@ function updateUnit(world: World, u: Unit): void {
         } else {
           moveUnitToward(world, u, rig.x, rig.y);
         }
-      } else {
-        if (engaged) break;
-        if (rig && dist2(rig.x, rig.y, u.x, u.y) > 1500 * 1500) moveUnitToward(world, u, rig.x, rig.y);
       }
+      // Other unit types never get Claim (orderAllowed); if one ever did, it holds.
       break;
     }
     case 'assault': {

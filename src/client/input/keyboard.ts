@@ -1,4 +1,4 @@
-import { ORDER_TYPES, UNIT_TYPES } from '../../sim/config';
+import { UNIT_TYPES, ordersFor } from '../../sim/config';
 import type { World } from '../../sim/sim';
 import { type Command, EMPTY_COMMAND } from '../../sim/types';
 import type { Controller } from '../game/loop';
@@ -37,7 +37,9 @@ export class KeyboardController implements Controller {
   number(i: number, world: World, buyOpen: boolean): void {
     const craft = world.state.crafts[0];
     if (craft.carrying !== null) {
-      const o = ORDER_TYPES[i];
+      // Keys follow the carried unit's own order menu.
+      const carried = world.state.units.find((u) => u.id === craft.carrying);
+      const o = carried ? ordersFor(carried.type)[i] : undefined;
       if (o) this.latched.order = o;
     } else if (buyOpen) {
       const t = UNIT_TYPES[i];

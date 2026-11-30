@@ -124,7 +124,8 @@ export class CpuPlayer {
       const y = Math.trunc((enemyHq.y * 2 + ownHq.y) / 3);
       return { order: 'assault', ...this.dropNear(world, x, y, ownHq) };
     }
-    if (target) return { order: 'claim', ...this.dropNear(world, target.x, target.y, ownHq) };
+    // Combat units can't claim rigs: they patrol by the rig the drones are heading for.
+    if (target) return { order: 'patrol', ...this.dropNear(world, target.x, target.y, ownHq) };
     return { order: 'patrol', ...this.dropNear(world, ownHq.x, ownHq.y, enemyHq) };
   }
 

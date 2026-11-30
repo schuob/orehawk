@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CpuPlayer } from '../src/sim/ai';
-import { CAPTURE_CREWS, CRAFT, INCOME_PERIOD, INCOME_PER_STRUCTURE, ORDERS, START_ORE, TILE, UNITS } from '../src/sim/config';
+import { CAPTURE_CREWS, CRAFT, INCOME_PERIOD, INCOME_PER_STRUCTURE, ORDERS, type OrderType, START_ORE, TILE, UNITS, type UnitType, ordersFor } from '../src/sim/config';
 import { hashState } from '../src/sim/hash';
 import { Terrain, buildMap, terrainAt } from '../src/sim/map';
 import { createWorld, hqOf, pickupTarget, step, type World } from '../src/sim/sim';
@@ -64,6 +64,55 @@ describe('buy, carry and drop', () => {
     const dropped = world.state.units.find((u) => u.id === unit?.id);
     assert.equal(dropped?.state, 'active');
     assert.equal(dropped?.order, 'patrol');
+  });
+});
+
+describe('orders', () => {
+  function carrying(type: UnitType): World {
+    const world = createWorld(1);
+    const craft = world.state.crafts[0];
+    const id = world.state.nextId++;
+    world.state.units.push({
+      id, side: 0, type, x: craft.x, y: craft.y, hp: UNITS[type].hp, power: 3000,
+      state: 'carried', order: null, homeX: craft.x, homeY: craft.y, wpX: craft.x, wpY: craft.y, cooldown: 0,
+    });
+    craft.carrying = id;
+    return world;
+  }
+  const give = (world: World, order: OrderType): void => step(world, [{ ...EMPTY_COMMAND, order }, { ...EMPTY_COMMAND }]);
+
+  it('offers Claim only to drone crews and Defend only to combat units', () => {
+    assert.deepEqual(ordersFor('drone'), ['hold', 'patrol', 'claim', 'assault']);
+    for (const t of ['scout', 'crawler', 'flak'] as const) assert.deepEqual(ordersFor(t), ['hold', 'patrol', 'defend', 'assault']);
+  });
+
+  it('refuses Claim for a combat unit and charges nothing', () => {
+    const world = carrying('crawler');
+    const ore = world.state.ore[0];
+    give(world, 'claim');
+    assert.equal(world.state.units.at(-1)?.order, null);
+    assert.equal(world.state.ore[0], ore);
+    give(world, 'defend');
+    assert.equal(world.state.units.at(-1)?.order, 'defend');
+    assert.equal(world.state.ore[0], ore - ORDERS.defend.cost);
+  });
+
+  it('refuses Defend for a drone crew', () => {
+    const world = carrying('drone');
+    give(world, 'defend');
+    assert.equal(world.state.units.at(-1)?.order, null);
+    give(world, 'claim');
+    assert.equal(world.state.units.at(-1)?.order, 'claim');
+  });
+
+  it('never has the computer give a combat unit Claim', () => {
+    const world = createWorld(5);
+    const a = new CpuPlayer(0, 'normal');
+    const b = new CpuPlayer(1, 'easy');
+    for (let i = 0; i < 8000; i++) {
+      step(world, [a.think(world), b.think(world)]);
+      for (const u of world.state.units) if (u.order) assert.ok(ordersFor(u.type).includes(u.order), `${u.type} got ${u.order}`);
+    }
   });
 });
 

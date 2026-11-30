@@ -4,7 +4,7 @@ export const MAP_W = 64;
 export const MAP_H = 48;
 
 export type UnitType = 'drone' | 'scout' | 'crawler' | 'flak';
-export type OrderType = 'hold' | 'patrol' | 'claim' | 'assault';
+export type OrderType = 'hold' | 'patrol' | 'claim' | 'defend' | 'assault';
 
 export interface UnitSpec {
   name: string;
@@ -27,14 +27,34 @@ export const UNITS: Record<UnitType, UnitSpec> = {
   flak: { name: 'Flak rover', cost: 4000, buildTicks: 240, hp: 120, speed: 70, range: 7 * TILE, damage: 16, cooldown: 10, antiAir: true },
 };
 
-export const ORDER_TYPES: readonly OrderType[] = ['hold', 'patrol', 'claim', 'assault'];
+export const ORDER_TYPES: readonly OrderType[] = ['hold', 'patrol', 'claim', 'defend', 'assault'];
 
 export const ORDERS: Record<OrderType, { name: string; cost: number }> = {
   hold: { name: 'Hold', cost: 100 },
   patrol: { name: 'Patrol', cost: 500 },
   claim: { name: 'Claim nearest rig', cost: 800 },
+  defend: { name: 'Defend nearest rig', cost: 500 },
   assault: { name: 'Assault enemy HQ', cost: 3500 },
 };
+
+/**
+ * The orders a unit type can carry out, in menu order (keys 1-4). Only drone crews can
+ * capture rigs, so only they get Claim; combat units get Defend in that slot instead.
+ */
+export function ordersFor(type: UnitType): readonly OrderType[] {
+  return type === 'drone' ? DRONE_ORDERS : COMBAT_ORDERS;
+}
+const DRONE_ORDERS: readonly OrderType[] = ['hold', 'patrol', 'claim', 'assault'];
+const COMBAT_ORDERS: readonly OrderType[] = ['hold', 'patrol', 'defend', 'assault'];
+
+export function orderAllowed(type: UnitType, order: OrderType): boolean {
+  return ordersFor(type).includes(order);
+}
+
+/** Defend: a guard stays within this distance of its rig (or HQ)... */
+export const DEFEND_LEASH = 2 * TILE;
+/** ...and goes after enemies that come within this distance of it. */
+export const DEFEND_RADIUS = 5 * TILE;
 
 export const START_ORE = 5000;
 export const INCOME_PERIOD = 40;

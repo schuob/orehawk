@@ -20,8 +20,14 @@ late 1980s, with its own world, art and rules.
   Crawler, Flak rover. Flak rovers only shoot at the rival lifter, but they
   bring it down fast.
 - When a unit is ready, fly over it and press **E** to pick it up. While
-  carrying it, press **1–4** to choose its order (each order costs ore):
-  Hold, Patrol, Claim nearest rig, Assault enemy HQ. Press **E** again to drop it.
+  carrying it, press **1–4** to choose its order (each order costs ore).
+  The menu shows only the orders that unit can carry out:
+  - Drone crew: Hold, Patrol, **Claim nearest rig**, Assault enemy HQ.
+  - Scout rover, Crawler, Flak rover: Hold, Patrol, **Defend nearest rig**,
+    Assault enemy HQ. Defending units guard the nearest rig you own (or your
+    HQ if you own none), chase off enemies that come close, then return.
+
+  Press **E** again to drop it.
 - **Drone crews** are the only units that can claim mining rigs. The first
   company to get four crews into a rig owns it. Every rig you own pays ore.
 - Your **power** drains while you fly, faster when hauling. Hover over your HQ

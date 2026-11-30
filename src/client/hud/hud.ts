@@ -1,4 +1,4 @@
-import { CRAFT, HQ_HP, ORDERS, ORDER_TYPES, TICK_RATE, TILE, UNITS, UNIT_TYPES, type UnitType } from '../../sim/config';
+import { CRAFT, HQ_HP, ORDERS, ORDER_TYPES, TICK_RATE, TILE, UNITS, UNIT_TYPES, type UnitType, ordersFor } from '../../sim/config';
 import { type GameMap, Terrain } from '../../sim/map';
 import { pickupTarget, repairPaused, rigCount, type World } from '../../sim/sim';
 import type { Music } from '../audio/music';
@@ -44,7 +44,7 @@ export class Hud {
   private buyInfo: HTMLDivElement;
   private carry: HTMLDivElement;
   private carryTitle: HTMLDivElement;
-  private chips: { root: HTMLDivElement; cost: HTMLElement }[] = [];
+  private chips: { root: HTMLDivElement; nm: HTMLElement; cost: HTMLElement }[] = [];
   private mm: HTMLCanvasElement;
   private mmCtx: CanvasRenderingContext2D | null;
   private mmBg: HTMLCanvasElement;
@@ -110,11 +110,13 @@ export class Hud {
     this.carry = el('div', 'glass carry hidden', this.root);
     this.carryTitle = el('div', 'title', this.carry);
     const chips = el('div', 'chips', this.carry);
-    ORDER_TYPES.forEach((o, i) => {
+    // One chip per order; each carried unit shows only the orders it can carry out,
+    // numbered 1-4 in its own menu order.
+    ORDER_TYPES.forEach((o) => {
       const c = el('div', 'chip', chips);
-      el('div', 'nm', c, i + 1 + '&nbsp;&nbsp;' + ORDERS[o].name);
+      const nm = el('div', 'nm', c, ORDERS[o].name);
       const cost = el('div', 'cost', c, '<i class="diamond sm"></i>' + ORDERS[o].cost.toLocaleString());
-      this.chips.push({ root: c, cost });
+      this.chips.push({ root: c, nm, cost });
     });
 
     const mmBox = el('div', 'glass minimap', this.root);
@@ -209,6 +211,14 @@ export class Hud {
     this.set('carry', carried ? carried.type + (carried.order ?? '') : '', () => {
       this.carry.classList.toggle('hidden', !carried);
       if (!carried) return;
+      const menu = ordersFor(carried.type);
+      ORDER_TYPES.forEach((o, i) => {
+        const chip = this.chips[i]!;
+        const k = menu.indexOf(o);
+        chip.root.style.display = k < 0 ? 'none' : '';
+        chip.root.style.order = String(k);
+        if (k >= 0) chip.nm.innerHTML = k + 1 + '&nbsp;&nbsp;' + ORDERS[o].name;
+      });
       this.carryTitle.textContent = 'Carrying ' + UNITS[carried.type].name + (carried.order ? '  ·  order: ' + ORDERS[carried.order].name + '  ·  E to drop' : '  ·  pick an order (1-4), then E to drop');
     });
     if (carried) {
