@@ -12,6 +12,7 @@ import { EndMenu, type EndData, TitleMenu } from './hud/menus';
 import { CSS } from './hud/styles';
 import { FX_BOOST } from './render/fx';
 import { GameView } from './render/game-view';
+import { GradeShader } from './render/look';
 import { PixelScenePass } from './render/pixel-pass';
 import { renderUnitIcons } from './render/icons';
 import { type UnitGeos, unitGeometries } from './render/models';
@@ -108,6 +109,8 @@ export class App {
   private composer: EffectComposer;
   private renderPass: PixelScenePass;
   private sanitize: ShaderPass;
+  /** Colour grade (saturation, split tone, vignette); off in low effects. */
+  private grade: ShaderPass;
   readonly bloom: UnrealBloomPass;
   /** Low effects: no bloom, fewer particles. Toggled with F, remembered. */
   lowFx = loadFlag(LOW_FX_KEY);
@@ -141,7 +144,7 @@ export class App {
     this.gameView = new GameView(this.terrain, this.geos);
     this.titleView = new TitleView(this.terrain, this.geos);
     // Post-processing: scene into an HDR multisampled target, bloom on the brightest
-    // pixels only, then tone mapping and colour conversion in the output pass.
+    // pixels only, a colour grade, then tone mapping and colour conversion in the output pass.
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, rt);
     // The scene pass draws the world at full res, units/craft/buildings in the
@@ -149,9 +152,11 @@ export class App {
     this.renderPass = new PixelScenePass(this.titleView.scene, this.titleView.camera);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
     this.sanitize = new ShaderPass(SanitizeShader);
+    this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.sanitize);
     this.composer.addPass(this.bloom);
+    this.composer.addPass(this.grade);
     this.composer.addPass(new OutputPass());
     this.applyLowFx();
     this.resize();
@@ -276,6 +281,7 @@ export class App {
     FX_BOOST.value = this.lowFx ? 1 : BLOOM.boost;
     this.bloom.enabled = !this.lowFx;
     this.sanitize.enabled = !this.lowFx;
+    this.grade.enabled = !this.lowFx;
     this.gameView.setLowEffects(this.lowFx);
   }
 
