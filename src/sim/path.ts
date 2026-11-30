@@ -12,30 +12,46 @@ const DIRS: readonly [number, number, number][] = [
   [-1, -1, 14],
 ];
 
-function stepCost(t: number): number {
+export const UNREACHABLE = 0x7fffffff;
+
+/** Step cost multiplier per terrain, or -1 when impassable. Lava is impassable in the safe fields. */
+function stepCost(t: number, safe: boolean): number {
   if (t === Terrain.Ground) return 1;
-  if (t === Terrain.Lava) return 8;
+  if (t === Terrain.Lava) return safe ? -1 : 8;
   return -1;
 }
 
+/**
+ * Cached Dijkstra distance fields toward a target tile. Two families:
+ *  safe   lava is a wall, so units take the bridges instead of burning to death on the way;
+ *  rough  lava costs 8x ground: the fallback when a unit is already on lava or its target
+ *         can only be reached across it.
+ * Fields are integer, built in a fixed order, so routing stays deterministic.
+ */
 export class FlowFields {
   private cache = new Map<number, Int32Array>();
 
   constructor(private readonly map: GameMap) {}
 
-  field(tx: number, ty: number): Int32Array {
-    const key = ty * this.map.w + tx;
+  field(tx: number, ty: number, safe = false): Int32Array {
+    const key = (ty * this.map.w + tx) * 2 + (safe ? 1 : 0);
     const hit = this.cache.get(key);
     if (hit) return hit;
-    if (this.cache.size > 128) this.cache.clear();
-    const f = this.build(tx, ty);
+    if (this.cache.size > 256) this.cache.clear();
+    const f = this.build(tx, ty, safe);
     this.cache.set(key, f);
     return f;
   }
 
-  private build(tx: number, ty: number): Int32Array {
+  private passable(x: number, y: number, safe: boolean): boolean {
     const { w, h, tiles } = this.map;
-    const dist = new Int32Array(w * h).fill(0x7fffffff);
+    if (x < 0 || y < 0 || x >= w || y >= h) return false;
+    return stepCost(tiles[y * w + x] ?? Terrain.Ridge, safe) >= 0;
+  }
+
+  private build(tx: number, ty: number, safe: boolean): Int32Array {
+    const { w, h, tiles } = this.map;
+    const dist = new Int32Array(w * h).fill(UNREACHABLE);
     const start = ty * w + tx;
     dist[start] = 0;
     // Bucketed Dijkstra; small integer costs keep it simple and deterministic.
@@ -52,14 +68,11 @@ export class FlowFields {
           const ny = y + dy;
           if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
           const ni = ny * w + nx;
-          const c = stepCost(tiles[ni] ?? Terrain.Ridge);
+          const c = stepCost(tiles[ni] ?? Terrain.Ridge, safe);
           if (c < 0) continue;
-          if (dx !== 0 && dy !== 0) {
-            if (stepCost(tiles[y * w + nx] ?? Terrain.Ridge) < 0) continue;
-            if (stepCost(tiles[ny * w + x] ?? Terrain.Ridge) < 0) continue;
-          }
+          if (dx !== 0 && dy !== 0 && (!this.passable(nx, y, safe) || !this.passable(x, ny, safe))) continue;
           const nd = d + base * c;
-          if (nd < (dist[ni] ?? 0x7fffffff)) {
+          if (nd < (dist[ni] ?? UNREACHABLE)) {
             dist[ni] = nd;
             (buckets[nd] ??= []).push(ni);
           }
@@ -69,13 +82,21 @@ export class FlowFields {
     return dist;
   }
 
+  /** Path cost (10 per straight tile) from world point (x, y) to the field's target. */
+  cost(field: Int32Array, x: number, y: number): number {
+    const tx = Math.floor(x / TILE);
+    const ty = Math.floor(y / TILE);
+    if (tx < 0 || ty < 0 || tx >= this.map.w || ty >= this.map.h) return UNREACHABLE;
+    return field[ty * this.map.w + tx] ?? UNREACHABLE;
+  }
+
   /** Next waypoint (world units) toward the field target, or null if unreachable. */
-  nextStep(field: Int32Array, x: number, y: number): [number, number] | null {
+  nextStep(field: Int32Array, x: number, y: number, safe = false): [number, number] | null {
     const { w, h } = this.map;
     const tx = Math.floor(x / TILE);
     const ty = Math.floor(y / TILE);
-    const here = field[ty * w + tx] ?? 0x7fffffff;
-    if (here === 0x7fffffff) return null;
+    const here = field[ty * w + tx] ?? UNREACHABLE;
+    if (here === UNREACHABLE) return null;
     let best = here;
     let bx = tx;
     let by = ty;
@@ -83,7 +104,10 @@ export class FlowFields {
       const nx = tx + dx;
       const ny = ty + dy;
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-      const v = field[ny * w + nx] ?? 0x7fffffff;
+      // Same corner rule as build(): never step diagonally past a blocked tile.
+      // (Without it a unit picks the diagonal past a ridge end and walks into the ridge.)
+      if (dx !== 0 && dy !== 0 && (!this.passable(nx, ty, safe) || !this.passable(tx, ny, safe))) continue;
+      const v = field[ny * w + nx] ?? UNREACHABLE;
       if (v < best) {
         best = v;
         bx = nx;

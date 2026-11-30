@@ -17,7 +17,7 @@ import {
   type UnitType,
 } from './config';
 import { type GameMap, Terrain, buildMap, groundPassable, terrainAt, tileCenter } from './map';
-import { FlowFields } from './path';
+import { FlowFields, UNREACHABLE } from './path';
 import { nextRng } from './rng';
 import type { Command, Craft, GameState, Side, Structure, Unit } from './types';
 
@@ -411,6 +411,20 @@ function nearestRigTarget(state: GameState, u: Unit): Structure | null {
   return best;
 }
 
+/**
+ * A patrol waypoint is only worth walking to if the lava-free route there is not much
+ * longer than the straight line (no 40-tile detours round a lava channel to reach a spot
+ * just across it).
+ */
+function patrolReachable(world: World, u: Unit, wx: number, wy: number): boolean {
+  const f = world.flow.field(Math.floor(wx / TILE), Math.floor(wy / TILE), true);
+  const c = world.flow.cost(f, u.x, u.y);
+  if (c === UNREACHABLE) return false;
+  const ax = Math.abs(Math.floor(wx / TILE) - Math.floor(u.x / TILE));
+  const ay = Math.abs(Math.floor(wy / TILE) - Math.floor(u.y / TILE));
+  return c <= 2 * (10 * Math.max(ax, ay) + 4 * Math.min(ax, ay)) + 20;
+}
+
 function moveUnitToward(world: World, u: Unit, tx: number, ty: number): boolean {
   if (u.power <= 0) return false;
   const { flow, map } = world;
@@ -421,8 +435,14 @@ function moveUnitToward(world: World, u: Unit, tx: number, ty: number): boolean 
   let gx = tx;
   let gy = ty;
   if (utx !== ttx || uty !== tty) {
-    const field = flow.field(ttx, tty);
-    const step = flow.nextStep(field, u.x, u.y);
+    // Prefer a route that keeps off lava; cross it only when there is no other way.
+    let safe = true;
+    let field = flow.field(ttx, tty, true);
+    if (flow.cost(field, u.x, u.y) === UNREACHABLE) {
+      safe = false;
+      field = flow.field(ttx, tty, false);
+    }
+    const step = flow.nextStep(field, u.x, u.y, safe);
     if (!step) return false;
     [gx, gy] = step;
   }
@@ -431,14 +451,21 @@ function moveUnitToward(world: World, u: Unit, tx: number, ty: number): boolean 
   const d = Math.trunc(Math.sqrt(dx * dx + dy * dy));
   const speed = UNITS[u.type].speed;
   if (d <= speed) {
-    u.x = gx;
-    u.y = gy;
+    if (groundPassable(terrainAt(map, gx, gy))) {
+      u.x = gx;
+      u.y = gy;
+    }
   } else {
-    const nx = u.x + Math.trunc((dx * speed) / d);
-    const ny = u.y + Math.trunc((dy * speed) / d);
-    if (groundPassable(terrainAt(map, nx, ny))) {
-      u.x = nx;
-      u.y = ny;
+    const sx = Math.trunc((dx * speed) / d);
+    const sy = Math.trunc((dy * speed) / d);
+    // Slide along a wall rather than stop dead when the straight step clips a blocked corner.
+    if (groundPassable(terrainAt(map, u.x + sx, u.y + sy))) {
+      u.x += sx;
+      u.y += sy;
+    } else if (sx !== 0 && groundPassable(terrainAt(map, u.x + Math.sign(sx) * speed, u.y))) {
+      u.x += Math.sign(sx) * Math.min(speed, Math.abs(dx));
+    } else if (sy !== 0 && groundPassable(terrainAt(map, u.x, u.y + Math.sign(sy) * speed))) {
+      u.y += Math.sign(sy) * Math.min(speed, Math.abs(dy));
     }
   }
   if (world.state.tick % 2 === 0) u.power--;
@@ -536,7 +563,7 @@ function updateUnit(world: World, u: Unit): void {
         for (let tries = 0; tries < 4; tries++) {
           const wx = clampWorld(map, u.homeX + rand(state, 2 * PATROL_RADIUS) - PATROL_RADIUS, true);
           const wy = clampWorld(map, u.homeY + rand(state, 2 * PATROL_RADIUS) - PATROL_RADIUS, false);
-          if (terrainAt(map, wx, wy) === Terrain.Ground) {
+          if (terrainAt(map, wx, wy) === Terrain.Ground && patrolReachable(world, u, wx, wy)) {
             u.wpX = wx;
             u.wpY = wy;
             break;
