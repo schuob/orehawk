@@ -82,7 +82,8 @@ function paintSky(W: number, H: number, stretch: number, gain: number): THREE.Da
       const s = Math.max(0, ce * Math.cos(az) * sx + y * sy + ce * Math.sin(az) * sz);
       // Sun: a small hot core, a tight halo, and a wide warm glow that hugs the horizon.
       const core = Math.pow(s, 2400) * 12;
-      const halo = Math.pow(s, 160) * 0.5;
+      // Halo stays under the bloom threshold, so only the core blooms (a big blooming halo shows the blur's square edges).
+      const halo = Math.pow(s, 160) * 0.3;
       const wide = Math.pow(s, 8) * 0.32 * gain * Math.exp(-Math.abs(ys) * 5);
       const k = (i + j * W) * 4;
       data[k] = toHalf(r0 + core * sunCol.r + (halo + wide) * glowCol.r);
