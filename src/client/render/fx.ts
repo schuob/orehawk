@@ -333,10 +333,14 @@ uniform float uBoost;
 varying vec2 vUv;
 varying vec4 vTint;
 void main() {
-  float d = abs(vUv.y - 0.5) * 2.0;
-  float glow = pow(1.0 - d, 2.2);
-  float core = pow(1.0 - d, 10.0);
-  float ends = smoothstep(0.0, 0.06, vUv.x) * smoothstep(1.0, 0.94, vUv.x);
+  // With multisampling, varyings are extrapolated at samples just outside the quad,
+  // so d can exceed 1. pow() of a negative base is NaN, and bloom would smear one
+  // NaN pixel into a black block, so clamp first.
+  float e = clamp(1.0 - abs(vUv.y - 0.5) * 2.0, 0.0, 1.0);
+  float glow = pow(e, 2.2);
+  float core = pow(e, 10.0);
+  float u = clamp(vUv.x, 0.0, 1.0);
+  float ends = smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.94, u);
   vec3 c = vTint.rgb * glow + vec3(1.0, 0.97, 0.88) * core * 1.2;
   gl_FragColor = vec4(c * vTint.a * ends * uBoost, 1.0);
   #include <colorspace_fragment>

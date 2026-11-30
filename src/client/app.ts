@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { Difficulty } from '../sim/ai';
 import { buildMap } from '../sim/map';
@@ -23,6 +24,32 @@ type Screen = { kind: 'title'; menu: TitleMenu } | { kind: 'game'; session: Game
 const LOW_FX_KEY = 'orehawk.lowfx';
 /** Bloom settings: only pixels brighter than the threshold (in linear light) glow. */
 const BLOOM = { strength: 0.85, radius: 0.3, threshold: 1.0, boost: 1.8 };
+
+/**
+ * Safety net before bloom: replaces NaN/Inf with black and caps very bright
+ * values. Bloom's blur chain spreads a single NaN pixel into a large black
+ * rectangle, so one bad value from any shader must never reach it.
+ */
+const SanitizeShader = {
+  name: 'SanitizeShader',
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      // Written so a compiler can't fold the checks away: NaN fails every comparison.
+      bvec4 ok = bvec4(c.r == c.r && abs(c.r) < 1e4, c.g == c.g && abs(c.g) < 1e4, c.b == c.b && abs(c.b) < 1e4, c.a == c.a && abs(c.a) < 1e4);
+      if (!all(ok)) c = vec4(0.0, 0.0, 0.0, 1.0);
+      gl_FragColor = clamp(c, 0.0, 64.0);
+    }`,
+};
 
 function loadFlag(key: string): boolean {
   try {
@@ -94,6 +121,7 @@ export class App {
     this.renderPass = new RenderPass(this.titleView.scene, this.titleView.camera);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
     this.composer.addPass(this.renderPass);
+    this.composer.addPass(new ShaderPass(SanitizeShader));
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.applyLowFx();
