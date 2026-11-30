@@ -8,6 +8,8 @@ single hover-lifter, buy units, carry them out, give each one an order, and
 drop it where it's needed. It's a homage to the console strategy games of the
 late 1980s, with its own world, art and rules.
 
+**Play it:** https://schuob.github.io/orehawk/
+
 ## How to play
 
 - **Fly** with WASD or the arrow keys. **Space** lands your lifter on its legs
