@@ -16,7 +16,8 @@ import { EndMenu, type EndData, TitleMenu } from './hud/menus';
 import { CSS } from './hud/styles';
 import { FX_BOOST } from './render/fx';
 import { GameView } from './render/game-view';
-import { GradeShader } from './render/look';
+import { GradeShader, skyEnvironment } from './render/look';
+import { setBuildingSky } from './render/structures';
 import { PixelScenePass } from './render/pixel-pass';
 import { renderUnitIcons } from './render/icons';
 import { type UnitGeos, unitGeometries } from './render/models';
@@ -147,6 +148,7 @@ export class App {
 
     this.terrain = opts.assets?.terrain ?? buildTerrain(buildMap());
     this.geos = opts.assets?.geos ?? unitGeometries();
+    setBuildingSky(skyEnvironment(this.renderer));
     this.gameView = new GameView(this.terrain, this.geos);
     this.titleView = new TitleView(this.terrain, this.geos);
     // Post-processing: scene into an HDR multisampled target, bloom on the brightest

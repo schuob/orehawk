@@ -12,6 +12,23 @@ export const TITLE_HAZE = 0x4a2a36;
 export const GAME_HAZE = 0x3a2630;
 
 let sky: THREE.DataTexture | null = null;
+let skyEnv: THREE.Texture | null = null;
+
+/**
+ * The sky as buildings reflect it, pre-filtered (PMREM: blurred per roughness level), built once.
+ * It is the same dusk sky, brighter and with the warm horizon band stretched up the dome:
+ * the battle camera looks down, so flat roofs and the decks mirror the upper sky, which in the
+ * real dome is too dark to show. This way panels and glass visibly catch violet and warm dusk light.
+ */
+export function skyEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  if (skyEnv) return skyEnv;
+  const pm = new THREE.PMREMGenerator(renderer);
+  const src = paintSky(256, 128, 0.45, 2.2);
+  skyEnv = pm.fromEquirectangular(src).texture;
+  src.dispose();
+  pm.dispose();
+  return skyEnv;
+}
 
 /**
  * The sky dome as an HDR equirectangular texture (built once, shared): deep indigo overhead,
@@ -20,9 +37,15 @@ let sky: THREE.DataTexture | null = null;
  * Linear light; the sun core is bright enough to bloom.
  */
 export function skyTexture(): THREE.DataTexture {
-  if (sky) return sky;
-  const W = 1024;
-  const H = 512;
+  sky ??= paintSky(1024, 512, 1, 1);
+  return sky;
+}
+
+/**
+ * Paints the sky into a W x H equirect texture. `stretch` < 1 squeezes the sky's elevation
+ * so the horizon colours climb further up the dome; `gain` scales the whole sky's brightness.
+ */
+function paintSky(W: number, H: number, stretch: number, gain: number): THREE.DataTexture {
   const data = new Uint16Array(W * H * 4);
   const lin = (hex: number, k = 1): THREE.Color => new THREE.Color(hex).multiplyScalar(k);
   const zenith = lin(0x07061a);
@@ -42,13 +65,15 @@ export function skyTexture(): THREE.DataTexture {
     const el = ((j + 0.5) / H - 0.5) * Math.PI;
     const y = Math.sin(el);
     const ce = Math.cos(el);
-    if (y >= 0) {
-      if (y < 0.28) c.copy(horizon).lerp(mid, Math.pow(y / 0.28, 0.8));
-      else c.copy(mid).lerp(zenith, Math.pow((y - 0.28) / 0.72, 0.6));
+    const ys = y * stretch;
+    if (ys >= 0) {
+      if (ys < 0.28) c.copy(horizon).lerp(mid, Math.pow(ys / 0.28, 0.8));
+      else c.copy(mid).lerp(zenith, Math.pow((ys - 0.28) / 0.72, 0.6));
     } else {
-      const t = Math.min(1, -y / 0.4);
+      const t = Math.min(1, -ys / 0.4);
       c.copy(below).lerp(ground, t * t * (3 - 2 * t));
     }
+    c.multiplyScalar(gain);
     const r0 = c.r;
     const g0 = c.g;
     const b0 = c.b;
@@ -58,7 +83,7 @@ export function skyTexture(): THREE.DataTexture {
       // Sun: a small hot core, a tight halo, and a wide warm glow that hugs the horizon.
       const core = Math.pow(s, 2400) * 12;
       const halo = Math.pow(s, 160) * 0.5;
-      const wide = Math.pow(s, 8) * 0.32 * Math.exp(-Math.abs(y) * 5);
+      const wide = Math.pow(s, 8) * 0.32 * gain * Math.exp(-Math.abs(ys) * 5);
       const k = (i + j * W) * 4;
       data[k] = toHalf(r0 + core * sunCol.r + (halo + wide) * glowCol.r);
       data[k + 1] = toHalf(g0 + core * sunCol.g + (halo + wide) * glowCol.g);
@@ -66,14 +91,14 @@ export function skyTexture(): THREE.DataTexture {
       data[k + 3] = toHalf(1);
     }
   }
-  sky = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
-  sky.mapping = THREE.EquirectangularReflectionMapping;
-  sky.colorSpace = THREE.LinearSRGBColorSpace;
-  sky.magFilter = THREE.LinearFilter;
-  sky.minFilter = THREE.LinearFilter;
-  sky.generateMipmaps = false;
-  sky.needsUpdate = true;
-  return sky;
+  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /**
