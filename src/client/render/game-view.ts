@@ -1,0 +1,723 @@
+import * as THREE from 'three';
+import { CRAFT, HQ_HP, UNITS, type UnitType } from '../../sim/config';
+import type { World } from '../../sim/sim';
+import type { Bullet, Side } from '../../sim/types';
+import type { Sfx } from '../audio/sfx';
+import { type Interp, type Vec2, craftKey, toW } from '../game/interp';
+import { Bars, Beams, Particles, glowTexture, puffTexture } from './fx';
+import { type CraftModel, type HQModel, ORE, type RigModel, TEAM, TEAM_HI, UNIT_HOVER, UNIT_TOP_Y, type UnitGeos, craftModel, hqModel, rigModel, sideHex, unitMaterial } from './models';
+import type { TerrainBuild } from './terrain';
+
+const PITCH = (55 * Math.PI) / 180;
+const DIST = 33;
+const FLY_ALT = 2.4;
+const US = 1.45;
+const UNIT_KINDS: UnitType[] = ['drone', 'scout', 'crawler', 'flak'];
+
+interface Known {
+  x: number;
+  z: number;
+  type: UnitType;
+  side: Side;
+  carried: boolean;
+}
+
+interface Shot {
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  y2: number;
+  side: Side;
+  born: number;
+}
+
+interface StructView {
+  kind: 'hq' | 'rig';
+  side: Side | null;
+  hq?: HQModel;
+  rig?: RigModel;
+  group: THREE.Group;
+}
+
+export class GameView {
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  readonly target = new THREE.Vector3(32, 0, 24);
+  audio: Sfx | null = null;
+  private sun: THREE.DirectionalLight;
+  private flash: THREE.PointLight;
+  private flashLevel = 0;
+  private body: Record<UnitType, THREE.InstancedMesh>;
+  private tops: { crawler: THREE.InstancedMesh; flak: THREE.InstancedMesh };
+  private marks: THREE.InstancedMesh;
+  private structs = new Map<number, StructView>();
+  private crafts: CraftModel[];
+  readonly glow: Particles;
+  readonly smoke: Particles;
+  private beams: Beams;
+  private bars: Bars;
+  private known = new Map<number, Known>();
+  private face = new Map<number, number>();
+  private aim = new Map<number, number>();
+  private lastDust = new Map<number, number>();
+  private bulletsSeen = new Map<Bullet, [number, number, number, number]>();
+  private shots: Shot[] = [];
+  private craftAlt = [FLY_ALT, FLY_ALT];
+  private craftYaw = [0, Math.PI];
+  private craftBank = [0, 0];
+  private craftPos: [number, number, number][] = [
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  private craftMode = ['fly', 'fly'];
+  private carrying: (number | null)[] = [null, null];
+  private lastHqSpark = [0, 0];
+  private time = 0;
+  private fxTime = 0;
+  snap = true;
+  private v2: Vec2 = { x: 0, z: 0 };
+  private d2: Vec2 = { x: 0, z: 0 };
+  private m4 = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private pos = new THREE.Vector3();
+  private sc = new THREE.Vector3();
+  private up = new THREE.Vector3(0, 1, 0);
+  private teamColor = [new THREE.Color(TEAM[0]), new THREE.Color(TEAM[1])];
+  private markColor = new THREE.Color();
+  private sunOffset = new THREE.Vector3(-13, 24, -9);
+  private ray = new THREE.Raycaster();
+  private ndc = new THREE.Vector2();
+  private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private hit = new THREE.Vector3();
+  private quad = new Float32Array(8);
+  private bx0 = 0;
+  private bx1 = 64;
+  private bz0 = 0;
+  private bz1 = 48;
+
+  constructor(
+    readonly terrain: TerrainBuild,
+    private geos: UnitGeos,
+  ) {
+    this.scene.background = new THREE.Color(0x15141b);
+    this.scene.fog = new THREE.Fog(0x15141b, 42, 85);
+    this.camera = new THREE.PerspectiveCamera(36, 16 / 9, 1, 200);
+    this.scene.add(new THREE.HemisphereLight(0xc4ccff, 0x2c2634, 0.7));
+    this.sun = new THREE.DirectionalLight(0xfff1de, 3.0);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera;
+    sc.left = -28;
+    sc.right = 28;
+    sc.top = 24;
+    sc.bottom = -24;
+    sc.near = 1;
+    sc.far = 90;
+    this.sun.shadow.bias = -0.0008;
+    this.sun.shadow.normalBias = 0.03;
+    this.scene.add(this.sun, this.sun.target);
+    this.flash = new THREE.PointLight(0xff9a40, 0, 12, 1.6);
+    this.scene.add(this.flash);
+
+    const mat = unitMaterial();
+    const make = (geo: THREE.BufferGeometry, n: number): THREE.InstancedMesh => {
+      const m = new THREE.InstancedMesh(geo, mat, n);
+      m.setColorAt(0, this.teamColor[0] ?? new THREE.Color());
+      m.count = 0;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.scene.add(m);
+      return m;
+    };
+    this.body = { drone: make(geos.body.drone, 300), scout: make(geos.body.scout, 160), crawler: make(geos.body.crawler, 160), flak: make(geos.body.flak, 160) };
+    this.tops = { crawler: make(geos.top.crawler, 160), flak: make(geos.top.flak, 160) };
+    const ringMat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    this.marks = new THREE.InstancedMesh(new THREE.RingGeometry(0.42, 0.52, 24).rotateX(-Math.PI / 2), ringMat, 160);
+    this.marks.setColorAt(0, new THREE.Color());
+    this.marks.count = 0;
+    this.marks.frustumCulled = false;
+    this.marks.renderOrder = 3;
+    this.scene.add(this.marks);
+    this.crafts = [craftModel(0, geos), craftModel(1, geos)];
+    for (const c of this.crafts) this.scene.add(c.group);
+    this.glow = new Particles(1400, glowTexture(), true, 400);
+    this.smoke = new Particles(900, puffTexture(), false, 16);
+    this.beams = new Beams(320);
+    this.bars = new Bars(600);
+    this.scene.add(this.smoke.mesh, this.glow.mesh, this.beams.mesh, this.bars.mesh);
+  }
+
+  attachTerrain(): void {
+    this.scene.add(this.terrain.group);
+  }
+
+  resize(w: number, h: number): void {
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+  }
+
+  reset(world: World): void {
+    for (const v of this.structs.values()) this.scene.remove(v.group);
+    this.structs.clear();
+    this.known.clear();
+    this.face.clear();
+    this.aim.clear();
+    this.lastDust.clear();
+    this.bulletsSeen.clear();
+    this.shots = [];
+    this.glow.clear();
+    this.smoke.clear();
+    this.craftAlt = [FLY_ALT, FLY_ALT];
+    this.craftMode = ['fly', 'fly'];
+    this.carrying = [null, null];
+    this.snap = true;
+    for (const u of world.state.units) this.known.set(u.id, { x: toW(u.x), z: toW(u.y), type: u.type, side: u.side, carried: u.state === 'carried' });
+  }
+
+  viewQuad(out: Float32Array): void {
+    this.camera.updateMatrixWorld();
+    CORNERS.forEach(([nx, ny], i) => {
+      this.ndc.set(nx, ny);
+      this.ray.setFromCamera(this.ndc, this.camera);
+      if (!this.ray.ray.intersectPlane(this.plane, this.hit)) return;
+      out[i * 2] = this.hit.x;
+      out[i * 2 + 1] = this.hit.z;
+    });
+  }
+
+  private ground(x: number, z: number): number {
+    return this.terrain.field.ground(x, z);
+  }
+
+  private inView(x: number, z: number, pad = 2): boolean {
+    return x > this.bx0 - pad && x < this.bx1 + pad && z > this.bz0 - pad - 2 && z < this.bz1 + pad;
+  }
+
+  private updateBounds(): void {
+    const q = this.quad;
+    this.viewQuad(q);
+    this.bx0 = Math.min(q[0] ?? 0, q[6] ?? 0);
+    this.bx1 = Math.max(q[2] ?? 0, q[4] ?? 0);
+    this.bz0 = Math.min(q[5] ?? 0, q[7] ?? 0);
+    this.bz1 = Math.max(q[1] ?? 0, q[3] ?? 0);
+  }
+
+  private vol(x: number, z: number): number {
+    const d = Math.hypot(x - this.target.x, z - this.target.z);
+    return Math.max(0, 1 - d / 26);
+  }
+
+  explode(x: number, y: number, z: number, size: number, sound = true): void {
+    if (sound) this.audio?.explosion(size, this.vol(x, z));
+    if (!this.inView(x, z, 6)) return;
+    const g = this.glow;
+    g.emit(x, y + 0.2, z, { life: 0.2, s0: 2.2 * size, s1: 4.2 * size, color: 0xfff4d6, alpha: 0.9 });
+    for (let i = 0; i < 6; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * 0.35 * size;
+      g.emit(x + Math.cos(a) * r, y + 0.2 + Math.random() * 0.3, z + Math.sin(a) * r, {
+        vx: Math.cos(a) * 0.6,
+        vy: 0.8 + Math.random() * 0.8,
+        vz: Math.sin(a) * 0.6,
+        life: 0.45 + Math.random() * 0.3,
+        s0: 0.6 * size,
+        s1: (1.6 + Math.random() * 0.6) * size,
+        color: i % 2 ? 0xff7a24 : 0xffc04a,
+        alpha: 0.95,
+        delay: i * 0.03,
+        drag: 2,
+      });
+    }
+    for (let i = 0; i < 14; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (2.5 + Math.random() * 3.5) * Math.min(1.5, size);
+      g.emit(x, y + 0.3, z, { vx: Math.cos(a) * sp, vy: 2 + Math.random() * 4, vz: Math.sin(a) * sp, life: 0.5 + Math.random() * 0.4, s0: 0.2, s1: 0.08, color: 0xffd27a, grav: 9 });
+    }
+    const puffs = 4 + Math.round(size * 3);
+    for (let i = 0; i < puffs; i++) {
+      this.smoke.emit(x + (Math.random() - 0.5) * 0.6 * size, y + 0.3 + Math.random() * 0.3, z + (Math.random() - 0.5) * 0.6 * size, {
+        vx: 0.25 + Math.random() * 0.3,
+        vy: 0.9 + Math.random() * 0.8,
+        vz: -0.1 - Math.random() * 0.2,
+        life: 1.6 + Math.random() * 0.9,
+        s0: 0.5 * size,
+        s1: (1.8 + Math.random() * 0.8) * size,
+        color: i % 2 ? 0x1f1e25 : 0x34323c,
+        alpha: 0.85,
+        delay: 0.05 + i * 0.04,
+        spin: (Math.random() - 0.5) * 1.5,
+        drag: 0.6,
+      });
+    }
+    this.flash.position.set(x, y + 1.2, z);
+    this.flashLevel = Math.max(this.flashLevel, 30 * size);
+  }
+
+  onTick(world: World): void {
+    const { state } = world;
+    const seen = new Set<number>();
+    for (const u of state.units) {
+      seen.add(u.id);
+      const x = toW(u.x);
+      const z = toW(u.y);
+      if (!this.known.has(u.id) && this.inView(x, z)) {
+        this.glow.emit(x, this.ground(x, z) + 0.5, z, { life: 0.6, s0: 0.4, s1: 2.2, color: TEAM_HI[u.side], alpha: 0.9 });
+      }
+      this.known.set(u.id, { x, z, type: u.type, side: u.side, carried: u.state === 'carried' });
+    }
+    for (const [id, k] of this.known) {
+      if (seen.has(id)) continue;
+      this.known.delete(id);
+      this.face.delete(id);
+      this.aim.delete(id);
+      this.lastDust.delete(id);
+      if (k.carried) continue;
+      const y = this.ground(k.x, k.z);
+      const rig = state.structures.find((s) => s.kind === 'rig' && Math.abs(toW(s.x) - k.x) < 0.9 && Math.abs(toW(s.y) - k.z) < 0.9);
+      if (k.type === 'drone' && rig) {
+        if (!this.inView(k.x, k.z)) continue;
+        this.glow.emit(k.x, y + 0.5, k.z, { life: 0.5, s0: 0.4, s1: 1.6, color: TEAM[k.side], alpha: 0.9 });
+        for (let i = 0; i < 6; i++) this.glow.emit(k.x, y + 0.4, k.z, { vx: (Math.random() - 0.5) * 0.8, vy: 2 + Math.random() * 1.5, vz: (Math.random() - 0.5) * 0.8, life: 0.6, s0: 0.22, s1: 0.06, color: TEAM_HI[k.side], delay: i * 0.04 });
+      } else {
+        this.explode(k.x, y + 0.3, k.z, k.type === 'drone' ? 0.6 : k.type === 'scout' ? 0.8 : 1.15);
+      }
+    }
+    for (const s of state.shots) {
+      const shooter = state.units.find((u) => u.x === s.x1 && u.y === s.y1 && u.side === s.side);
+      if (shooter) this.aim.set(shooter.id, Math.atan2(-(s.y2 - s.y1), s.x2 - s.x1));
+      const x2 = toW(s.x2);
+      const z2 = toW(s.y2);
+      let y2 = this.ground(x2, z2) + 0.4;
+      for (let i = 0; i < 2; i++) {
+        const c = state.crafts[i];
+        if (c && c.side !== s.side && c.respawn === 0 && Math.abs(c.x - s.x2) < 200 && Math.abs(c.y - s.y2) < 200) y2 = (this.craftPos[i]?.[1] ?? y2) + 0.1;
+      }
+      this.shots.push({ x1: toW(s.x1), z1: toW(s.y1), x2, z2, y2, side: s.side, born: this.fxTime });
+      if (this.inView(x2, z2)) {
+        this.glow.emit(x2, y2, z2, { life: 0.16, s0: 0.7, s1: 0.2, color: 0xfff2c2 });
+        this.audio?.laser(this.vol(x2, z2) * 0.8);
+      }
+    }
+    const live = new Set(state.bullets);
+    for (const [b, [x, z, ttl, y]] of this.bulletsSeen) {
+      if (live.has(b)) continue;
+      this.bulletsSeen.delete(b);
+      if (ttl > 1 && this.inView(x, z)) {
+        const by = Math.max(this.ground(x, z) + 0.3, y);
+        this.glow.emit(x, by, z, { life: 0.18, s0: 0.8, s1: 0.2, color: 0xffcf5a });
+        for (let i = 0; i < 4; i++) this.glow.emit(x, by, z, { vx: (Math.random() - 0.5) * 4, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 4, life: 0.3, s0: 0.14, s1: 0.05, color: 0xffe08a, grav: 8 });
+      }
+    }
+    for (const b of state.bullets) {
+      const prev = this.bulletsSeen.get(b);
+      if (!prev) {
+        const ci = b.side;
+        const y0 = (this.craftPos[ci]?.[1] ?? 1) - 0.1;
+        if (b.side === 0) this.audio?.shot(0.9);
+        this.bulletsSeen.set(b, [toW(b.x), toW(b.y), b.ttl, y0]);
+      } else {
+        const y0 = prev[3];
+        const gy = this.ground(toW(b.x), toW(b.y)) + 0.35;
+        prev[0] = toW(b.x);
+        prev[1] = toW(b.y);
+        prev[2] = b.ttl;
+        prev[3] = y0 + (gy - y0) * 0.22;
+      }
+    }
+    for (const e of state.events) {
+      if (e.kind === 'craftDown') {
+        const p = this.craftPos[e.side] ?? [0, 0, 0];
+        this.explode(p[0], p[1], p[2], 1.7);
+      } else if (e.kind === 'captured') {
+        const s = state.structures.find((st) => st.id === e.structureId);
+        if (s) {
+          const x = toW(s.x);
+          const z = toW(s.y);
+          this.audio?.claim(e.side === 0);
+          if (this.inView(x, z, 4)) {
+            this.glow.emit(x, 0.4, z, { life: 0.9, s0: 1, s1: 7, color: TEAM[e.side], alpha: 0.8 });
+            this.glow.emit(x, 2.95, z, { life: 0.8, s0: 1, s1: 3.5, color: ORE, alpha: 0.9 });
+          }
+        }
+      } else if (e.kind === 'hqHit' && this.fxTime - (this.lastHqSpark[e.side] ?? 0) > 0.14) {
+        this.lastHqSpark[e.side] = this.fxTime;
+        const hq = state.structures.find((s) => s.kind === 'hq' && s.side === e.side);
+        if (hq) {
+          const x = toW(hq.x) + (Math.random() - 0.5) * 2;
+          const z = toW(hq.y) + (Math.random() - 0.5) * 1.4;
+          if (this.inView(x, z)) {
+            this.glow.emit(x, 1.1 + Math.random() * 0.4, z, { life: 0.3, s0: 0.4, s1: 1.2, color: 0xff9a3a });
+            this.smoke.emit(x, 1.3, z, { vx: 0.2, vy: 1, life: 1.2, s0: 0.4, s1: 1.3, color: 0x2a2830, alpha: 0.7, delay: 0.05 });
+          }
+        }
+      } else if (e.kind === 'hqHit' && e.side === 0) {
+        this.audio?.alert();
+      }
+    }
+    state.crafts.forEach((c, i) => {
+      const mode = c.respawn > 0 ? 'down' : c.mode;
+      const p = this.craftPos[i] ?? [0, 0, 0];
+      if (mode !== this.craftMode[i] && mode !== 'down' && this.craftMode[i] !== 'down' && this.inView(p[0], p[2])) {
+        const gy = this.ground(p[0], p[2]);
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2;
+          this.smoke.emit(p[0], gy + 0.15, p[2], { vx: Math.cos(a) * 2.2, vy: 0.3, vz: Math.sin(a) * 2.2, life: 0.9, s0: 0.4, s1: 1.3, color: 0xa8a2b2, alpha: 0.55, drag: 2.5 });
+        }
+      }
+      this.craftMode[i] = mode;
+      if (i === 0) {
+        const was = this.carrying[0];
+        if (c.carrying !== null && was === null) this.audio?.pickup();
+        else if (c.carrying === null && was !== null && mode !== 'down') this.audio?.drop();
+      }
+      this.carrying[i] = c.carrying;
+    });
+  }
+
+  private emitTrail(id: number, x: number, y: number, z: number, ang: number, interval: number, size: number): void {
+    if (this.fxTime - (this.lastDust.get(id) ?? -1e9) < interval) return;
+    this.lastDust.set(id, this.fxTime);
+    const ca = Math.cos(ang);
+    const sa = -Math.sin(ang);
+    this.smoke.emit(x - ca * 0.4 + (Math.random() - 0.5) * 0.2, y + 0.1, z - sa * 0.4 + (Math.random() - 0.5) * 0.2, {
+      vx: -ca * 0.3,
+      vy: 0.35,
+      vz: -sa * 0.3,
+      life: 0.8,
+      s0: 0.25 * size,
+      s1: 0.9 * size,
+      color: 0xb2acbc,
+      alpha: 0.5,
+      spin: 1,
+    });
+  }
+
+  frame(world: World, interp: Interp, alpha: number, dt: number): void {
+    const { state } = world;
+    this.time += dt;
+    this.fxTime += dt;
+    const t = this.time;
+    this.terrain.update(t);
+
+    const me = state.crafts[0];
+    const hq0 = state.structures.find((s) => s.kind === 'hq' && s.side === 0);
+    let tx: number;
+    let tz: number;
+    if (me.respawn > 0) {
+      tx = toW(hq0?.x ?? 0);
+      tz = toW(hq0?.y ?? 0);
+    } else {
+      interp.get(craftKey(0), me.x, me.y, alpha, this.v2);
+      tx = this.v2.x;
+      tz = this.v2.z;
+    }
+    const f = this.terrain.field;
+    tx = Math.max(10, Math.min(f.W - 10, tx));
+    tz = Math.max(6, Math.min(f.H - 3, tz));
+    if (this.snap) {
+      this.target.set(tx, 0, tz);
+      this.snap = false;
+    } else {
+      const k = 1 - Math.exp(-dt * 7);
+      this.target.x += (tx - this.target.x) * k;
+      this.target.z += (tz - this.target.z) * k;
+    }
+    const cam = this.camera;
+    cam.position.set(this.target.x, DIST * Math.sin(PITCH), this.target.z + DIST * Math.cos(PITCH));
+    cam.lookAt(this.target);
+    this.updateBounds();
+    this.sun.position.copy(this.target).add(this.sunOffset);
+    this.sun.target.position.set(this.target.x, 0, this.target.z - 3);
+    this.sun.target.updateMatrixWorld();
+    this.flashLevel *= Math.exp(-dt * 9);
+    this.flash.intensity = this.flashLevel;
+
+    this.renderStructures(world, t);
+    this.renderUnits(world, interp, alpha, t);
+    this.renderShots(world, alpha);
+    state.crafts.forEach((_c, i) => this.renderCraft(world, interp, i, alpha, dt, t));
+
+    this.glow.update(dt);
+    this.smoke.update(dt);
+    this.beams.flush();
+    this.bars.flush();
+  }
+
+  private renderStructures(world: World, t: number): void {
+    for (const s of world.state.structures) {
+      const x = toW(s.x);
+      const z = toW(s.y);
+      let v = this.structs.get(s.id);
+      if (!v) {
+        if (s.kind === 'hq') {
+          const hq = hqModel(s.side ?? 0);
+          hq.group.position.set(x, 0, z);
+          v = { kind: 'hq', side: s.side, hq, group: hq.group };
+        } else {
+          const rig = rigModel();
+          rig.group.position.set(x, 0, z);
+          v = { kind: 'rig', side: null, rig, group: rig.group };
+          this.setRigSide(rig, s.side);
+          v.side = s.side;
+        }
+        this.scene.add(v.group);
+        this.structs.set(s.id, v);
+      }
+      const vis = this.inView(x, z, 4);
+      v.group.visible = vis;
+      if (!vis) continue;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 3 + s.id);
+      if (v.hq) {
+        const side = s.side ?? 0;
+        this.glow.draw(x, 2.8, z, 1.1 + 0.5 * pulse, TEAM_HI[side], 0.8);
+        this.glow.draw(x, 2.8, z, 0.35, 0xffffff, 1);
+        const pct = Math.max(0, s.hp) / HQ_HP;
+        this.bars.bar(x, 3.5, z, 2.2, pct, pct > 0.3 ? 0x62e07a : 0xff6a4a);
+      } else if (v.rig) {
+        if (v.side !== s.side) {
+          this.setRigSide(v.rig, s.side);
+          v.side = s.side;
+        }
+        const r = v.rig;
+        r.crystal.rotation.y = t * 1.2 + s.id;
+        r.crystal.position.y = 2.95 + Math.sin(t * 2 + s.id) * 0.06;
+        this.glow.draw(x, r.crystal.position.y, z, 1.0 + 0.4 * pulse, ORE, 0.75);
+        r.halo.opacity = 0.65 + 0.3 * pulse;
+        for (const side of [0, 1] as const) {
+          const pips = r.pips[side] ?? [];
+          for (let i = 0; i < pips.length; i++) {
+            const p = pips[i];
+            if (p) p.visible = i < s.capture[side];
+          }
+        }
+      }
+    }
+  }
+
+  private setRigSide(r: RigModel, side: Side | null): void {
+    const c = sideHex(side);
+    r.ring.color.setHex(c);
+    r.halo.color.setHex(c);
+    r.accent.emissive.setHex(c);
+  }
+
+  private renderUnits(world: World, interp: Interp, alpha: number, t: number): void {
+    const counts: Record<UnitType, number> = { drone: 0, scout: 0, crawler: 0, flak: 0 };
+    const topCounts = { crawler: 0, flak: 0 };
+    let marks = 0;
+    for (const u of world.state.units) {
+      if (u.state === 'carried') continue;
+      const p = interp.get(u.id, u.x, u.y, alpha, this.v2);
+      const x = p.x;
+      const z = p.z;
+      if (!this.inView(x, z, 1)) continue;
+      const d = interp.delta(u.id, this.d2);
+      const moving = Math.abs(d.x) + Math.abs(d.z) > 0.004;
+      let ang = this.face.get(u.id);
+      if (moving) {
+        const want = Math.atan2(-d.z, d.x);
+        ang = ang === undefined ? want : ang + angDiff(ang, want) * 0.25;
+        this.face.set(u.id, ang);
+      }
+      if (ang === undefined) ang = u.side === 0 ? 0 : Math.PI;
+      const gy = this.ground(x, z);
+      let y = gy + UNIT_HOVER[u.type];
+      if (u.type === 'drone') y += Math.sin(t * 5 + u.id) * 0.05;
+      const mesh = this.body[u.type];
+      const i = counts[u.type]++;
+      if (i >= mesh.instanceMatrix.count) continue;
+      this.q.setFromAxisAngle(this.up, ang);
+      this.pos.set(x, y, z);
+      const s = US * (u.state === 'waiting' ? 0.92 + 0.05 * Math.sin(t * 4) : 1);
+      this.sc.set(s, s, s);
+      this.m4.compose(this.pos, this.q, this.sc);
+      mesh.setMatrixAt(i, this.m4);
+      mesh.setColorAt(i, this.teamColor[u.side] ?? this.teamColor[0]!);
+      if (u.type === 'crawler' || u.type === 'flak') {
+        const top = this.tops[u.type];
+        const j = topCounts[u.type]++;
+        this.q.setFromAxisAngle(this.up, this.aim.get(u.id) ?? ang);
+        this.pos.set(x, y + UNIT_TOP_Y[u.type] * s, z);
+        this.sc.set(s, s, s);
+        this.m4.compose(this.pos, this.q, this.sc);
+        top.setMatrixAt(j, this.m4);
+        top.setColorAt(j, this.teamColor[u.side] ?? this.teamColor[0]!);
+      }
+      if (moving && u.type !== 'drone') this.emitTrail(u.id, x, gy, z, ang, u.type === 'scout' ? 0.07 : 0.12, u.type === 'scout' ? 0.8 : 1.1);
+      if (u.state === 'waiting' && u.side === 0 && marks < 160) {
+        this.pos.set(x, gy + 0.06, z);
+        const k = 1.3 + 0.15 * Math.sin(t * 5);
+        this.sc.set(k, 1, k);
+        this.q.identity();
+        this.m4.compose(this.pos, this.q, this.sc);
+        this.marks.setMatrixAt(marks, this.m4);
+        this.markColor.setHex(TEAM[0]).multiplyScalar(0.7 + 0.3 * Math.sin(t * 5));
+        this.marks.setColorAt(marks++, this.markColor);
+      }
+      if (u.state === 'active' && u.power <= 0 && marks < 160) {
+        this.pos.set(x, gy + 0.06, z);
+        this.sc.set(1.2, 1, 1.2);
+        this.q.identity();
+        this.m4.compose(this.pos, this.q, this.sc);
+        this.marks.setMatrixAt(marks, this.m4);
+        this.markColor.setRGB(0.5, 0.5, 0.5);
+        this.marks.setColorAt(marks++, this.markColor);
+      }
+      if (u.state === 'active' && u.hp < UNITS[u.type].hp) {
+        const pct = u.hp / UNITS[u.type].hp;
+        this.bars.bar(x, y + (u.type === 'drone' ? 0.7 : 1.35), z, 0.8, pct, pct > 0.35 ? 0x62e07a : 0xff6a4a);
+      }
+    }
+    for (const k of UNIT_KINDS) finish(this.body[k], counts[k]);
+    finish(this.tops.crawler, topCounts.crawler);
+    finish(this.tops.flak, topCounts.flak);
+    finish(this.marks, marks);
+  }
+
+  private renderShots(world: World, alpha: number): void {
+    const now = this.fxTime;
+    let w = 0;
+    for (const s of this.shots) {
+      const age = now - s.born;
+      if (age > 0.17) continue;
+      this.shots[w++] = s;
+      if (!this.inView(s.x1, s.z1, 4) && !this.inView(s.x2, s.z2, 4)) continue;
+      const k = 1 - age / 0.17;
+      const y1 = this.ground(s.x1, s.z1) + 0.5;
+      this.beams.add(s.x1, y1, s.z1, s.x2, s.y2, s.z2, 0.16, s.side === 0 ? 0x4a96ff : 0xff4a3a, k);
+    }
+    this.shots.length = w;
+    for (const b of world.state.bullets) {
+      const x = toW(b.x + b.dx * alpha);
+      const z = toW(b.y + b.dy * alpha);
+      if (!this.inView(x, z)) continue;
+      const y = this.bulletsSeen.get(b)?.[3] ?? 1;
+      const tx = x - toW(b.dx) * 0.9;
+      const tz = z - toW(b.dy) * 0.9;
+      this.beams.add(tx, y + 0.05, tz, x, y, z, 0.14, 0xffb84a, 0.9);
+      this.glow.draw(x, y, z, 0.6, 0xffcf5a, 0.9);
+    }
+  }
+
+  private renderCraft(world: World, interp: Interp, i: number, alpha: number, dt: number, t: number): void {
+    const c = world.state.crafts[i];
+    const v = this.crafts[i];
+    if (!c || !v) return;
+    if (c.respawn > 0) {
+      v.group.visible = false;
+      this.craftAlt[i] = FLY_ALT;
+      if (i === 0) this.audio?.engine('off', 0, false);
+      return;
+    }
+    const p = interp.get(craftKey(i), c.x, c.y, alpha, this.v2);
+    const x = p.x;
+    const z = p.z;
+    const d = interp.delta(craftKey(i), this.d2);
+    const speed = Math.hypot(d.x, d.z) / toW(CRAFT.flySpeed);
+    const yawWant = Math.atan2(-c.fy, c.fx);
+    const yaw0 = this.craftYaw[i] ?? 0;
+    const turn = angDiff(yaw0, yawWant);
+    const yaw = yaw0 + turn * Math.min(1, dt * 12);
+    this.craftYaw[i] = yaw;
+    const altWant = c.mode === 'fly' ? FLY_ALT : 0;
+    const alt0 = this.craftAlt[i] ?? FLY_ALT;
+    const alt = alt0 + (altWant - alt0) * Math.min(1, dt * 5);
+    this.craftAlt[i] = alt;
+    const gy = this.ground(x, z);
+    const baseY = c.mode === 'fly' ? Math.max(gy, 0) : gy;
+    const y = baseY + alt;
+    this.craftPos[i] = [x, y + 0.2, z];
+    if (i === 0) this.audio?.engine(c.mode, Math.min(1, speed), c.carrying !== null);
+    if (!this.inView(x, z, 4)) {
+      v.group.visible = false;
+      return;
+    }
+    v.group.visible = true;
+    v.group.position.set(x, y, z);
+    const flying = alt > 0.8;
+    v.dart.visible = flying;
+    v.walker.visible = !flying;
+    const ca = Math.cos(yaw);
+    const sa = -Math.sin(yaw);
+    if (flying) {
+      const bob = Math.sin(t * 2.4 + i) * 0.08;
+      v.dart.position.y = bob;
+      const bank0 = this.craftBank[i] ?? 0;
+      const bank = bank0 + (Math.max(-0.5, Math.min(0.5, -turn * 2)) - bank0) * Math.min(1, dt * 6);
+      this.craftBank[i] = bank;
+      v.dart.rotation.set(bank, yaw, speed > 0.2 ? -0.08 : 0, 'YXZ');
+      const moving = speed > 0.2;
+      const tailX = x - ca * 0.5;
+      const tailZ = z - sa * 0.5;
+      const ty = y + bob + 0.02;
+      const len = moving ? 1.4 + Math.random() * 0.3 : 0.55 + Math.random() * 0.15;
+      const col = i === 0 ? 0x6fc8ff : 0xff8a6a;
+      for (const off of [-0.16, 0.16]) {
+        const ox = -sa * off;
+        const oz = ca * off;
+        this.beams.add(tailX + ox, ty, tailZ + oz, tailX + ox - ca * len, ty, tailZ + oz - sa * len, 0.22, col, 0.95);
+        this.glow.draw(tailX + ox, ty, tailZ + oz, 0.75, col, 0.9);
+      }
+      if (moving) this.emitTrailGlow(i, tailX - ca * 0.6, ty, tailZ - sa * 0.6, col);
+    } else {
+      const walking = speed > 0.05;
+      v.walker.rotation.y = yaw;
+      v.legs.forEach((leg, k) => {
+        const phase = k === 0 || k === 3 ? 0 : Math.PI;
+        leg.rotation.z = walking ? Math.sin(t * 11 + phase) * 0.45 : 0;
+      });
+      v.walker.position.y = walking ? Math.abs(Math.sin(t * 11)) * 0.05 : 0;
+      v.walker.position.y += Math.max(0, alt);
+      if (walking) this.emitTrail(-10 - i, x, gy, z, yaw, 0.12, 1.1);
+    }
+    const carried = c.carrying === null ? undefined : world.state.units.find((u) => u.id === c.carrying);
+    v.cable.visible = !!carried && flying;
+    v.carry.visible = !!carried && flying;
+    if (carried && flying) {
+      const hang = 1.25;
+      v.cable.position.set(0, -hang / 2, 0);
+      v.cable.scale.set(1, hang - 0.15, 1);
+      v.carry.position.set(0, -hang - 0.45, 0);
+      v.carry.scale.setScalar(US * 0.9);
+      v.carry.rotation.y = yaw;
+      for (const ch of v.carry.children) ch.visible = ch.name === carried.type;
+    }
+  }
+
+  private emitTrailGlow(i: number, x: number, y: number, z: number, col: number): void {
+    const key = -20 - i;
+    if (this.fxTime - (this.lastDust.get(key) ?? -1e9) < 0.03) return;
+    this.lastDust.set(key, this.fxTime);
+    this.glow.emit(x, y, z, { life: 0.3, s0: 0.45, s1: 0.1, color: col, alpha: 0.7 });
+  }
+
+}
+
+const CORNERS: [number, number][] = [
+  [-1, -1],
+  [1, -1],
+  [1, 1],
+  [-1, 1],
+];
+
+function angDiff(a: number, b: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function finish(m: THREE.InstancedMesh, n: number): void {
+  m.count = n;
+  m.instanceMatrix.clearUpdateRanges();
+  m.instanceMatrix.addUpdateRange(0, Math.max(1, n) * 16);
+  m.instanceMatrix.needsUpdate = true;
+  if (m.instanceColor) {
+    m.instanceColor.clearUpdateRanges();
+    m.instanceColor.addUpdateRange(0, Math.max(1, n) * 3);
+    m.instanceColor.needsUpdate = true;
+  }
+}

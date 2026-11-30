@@ -1,0 +1,119 @@
+import type { Difficulty } from '../../sim/ai';
+
+const ABOUT =
+  'You pilot a hover-lifter for a mining company on a frontier moon. Buy units, carry them out, give each an order, and drop them. ' +
+  'Drone crews claim mining rigs (4 crews per rig), and rigs pay ore. Destroy the rival HQ to win. Watch your power: it drains while flying. ' +
+  'Hover over your HQ or a rig to recharge and repair.';
+
+export const KEYS: [string, string][] = [
+  ['WASD / arrows', 'fly'],
+  ['Space', 'land on legs / lift off'],
+  ['J', 'fire'],
+  ['E', 'pick up / drop'],
+  ['B', 'buy menu, then 1-4'],
+  ['1-4 while carrying', 'choose order'],
+  ['Esc', 'pause'],
+  ['M', 'sound on / off'],
+];
+
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+}
+
+export interface TitleActions {
+  start(): void;
+  toggleDifficulty(): void;
+  toggleHelp(): void;
+}
+
+export class TitleMenu {
+  readonly root: HTMLDivElement;
+  private diffBtn: HTMLButtonElement;
+  private help: HTMLDivElement;
+
+  constructor(parent: HTMLElement, actions: TitleActions) {
+    this.root = document.createElement('div');
+    this.root.className = 'layer';
+    this.root.innerHTML = `
+      <div class="vignette"></div>
+      <div class="menu">
+        <div class="logo">ROTORHAUL</div>
+        <div class="tagline">Claim the moon. Haul the ore.</div>
+        <div class="btns">
+          <button class="btn primary" data-a="start">Play vs Computer &nbsp;(Enter)</button>
+          <button class="btn" data-a="diff"></button>
+          <button class="btn" data-a="help">How to play &nbsp;(H)</button>
+        </div>
+      </div>
+      <div class="glass keys">${KEYS.map(([k, v]) => `<span><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>
+      <div class="help hidden"><div class="glass box">
+        <h3>HOW TO PLAY</h3><p>${esc(ABOUT)}</p>
+        <h3>CONTROLS</h3>
+        <div class="grid">${KEYS.map(([k, v]) => `<div><span class="kbd">${esc(k)}</span>${esc(v)}</div>`).join('')}</div>
+        <div class="close">H or Esc to close</div>
+      </div></div>`;
+    parent.appendChild(this.root);
+    const q = (a: string): HTMLButtonElement => this.root.querySelector(`[data-a="${a}"]`) as HTMLButtonElement;
+    this.diffBtn = q('diff');
+    q('start').onclick = () => actions.start();
+    this.diffBtn.onclick = () => actions.toggleDifficulty();
+    q('help').onclick = () => actions.toggleHelp();
+    this.help = this.root.querySelector('.help') as HTMLDivElement;
+    this.help.onclick = () => actions.toggleHelp();
+  }
+
+  setDifficulty(d: Difficulty): void {
+    this.diffBtn.innerHTML = 'Difficulty: ' + (d === 'easy' ? 'Easy' : 'Normal') + ' &nbsp;(D)';
+  }
+
+  setHelp(on: boolean): void {
+    this.help.classList.toggle('hidden', !on);
+  }
+
+  destroy(): void {
+    this.root.remove();
+  }
+}
+
+export interface EndData {
+  won: boolean;
+  seconds: number;
+  rigs: number;
+  ore: number;
+  difficulty: Difficulty;
+}
+
+export class EndMenu {
+  readonly root: HTMLDivElement;
+
+  constructor(parent: HTMLElement, data: EndData, again: () => void, title: () => void) {
+    const mins = Math.floor(data.seconds / 60);
+    const secs = String(data.seconds % 60).padStart(2, '0');
+    const stats: [string, string, string][] = [
+      ['Time', mins + ':' + secs, ''],
+      ['Rigs held', data.rigs + '/6', ''],
+      ['Ore earned', data.ore.toLocaleString(), 'color: var(--ore)'],
+      ['Difficulty', data.difficulty === 'easy' ? 'Easy' : 'Normal', ''],
+    ];
+    this.root = document.createElement('div');
+    this.root.className = 'layer';
+    this.root.innerHTML = `
+      <div class="vignette"></div>
+      <div class="menu">
+        <div class="logo ${data.won ? '' : 'lost'}">${data.won ? 'VICTORY' : 'HQ LOST'}</div>
+        <div class="sub">${data.won ? 'Rival HQ destroyed' : 'Your HQ was destroyed'}</div>
+        <div class="glass stats">${stats.map(([k, v, st]) => `<div><div class="lbl">${k}</div><div class="v" style="${st}">${v}</div></div>`).join('')}</div>
+        <div class="btns row">
+          <button class="btn primary" data-a="again">Play again &nbsp;(Enter)</button>
+          <button class="btn" data-a="title">Title &nbsp;(T)</button>
+        </div>
+      </div>`;
+    parent.appendChild(this.root);
+    (this.root.querySelector('[data-a="again"]') as HTMLButtonElement).onclick = again;
+    (this.root.querySelector('[data-a="title"]') as HTMLButtonElement).onclick = title;
+  }
+
+  destroy(): void {
+    this.root.remove();
+  }
+}

@@ -32,9 +32,25 @@ npm test
 npm run build    # static files in dist/
 ```
 
-The game rules live in `src/sim` and never touch graphics, so the same
-simulation drives the computer opponent and, later, replays and online play.
+## How it's built
+
+- `src/sim` holds the game rules: a fixed-tick, deterministic simulation in
+  plain TypeScript with no graphics or browser code. The same simulation
+  drives the computer opponent and, later, replays and online play.
+- `src/client` is the browser client. It renders the moon in real 3D with
+  [Three.js](https://threejs.org/): low-poly terrain with craters, ridges and
+  lava channels, a tilted chase camera, a sun with soft shadows, and
+  procedural models for every unit and building. Nothing is loaded from image
+  or model files. The HUD, menus and minimap are HTML and CSS drawn over the
+  canvas. Sound effects are synthesized with WebAudio.
+  - `game/` runs the simulation at its fixed tick rate and smooths positions
+    between ticks.
+  - `render/` builds the terrain, models, effects and the title backdrop.
+  - `hud/`, `input/` and `audio/` hold the overlay, keyboard mapping and sound.
+
+The game needs a browser with WebGL 2.
 
 ## License
 
-MIT. All names, art and maps in this project are original.
+MIT. All names, art and maps in this project are original. See
+[CREDITS.md](CREDITS.md) for the third-party libraries it uses.

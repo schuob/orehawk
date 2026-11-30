@@ -10,10 +10,11 @@
     "test": "node scripts/build.mjs --tests && node --test .test-out/*.mjs"
   },
   "dependencies": {
-    "phaser": "3.90.0"
+    "three": "0.170.0"
   },
   "devDependencies": {
     "@types/node": "22.15.21",
+    "@types/three": "0.170.0",
     "esbuild": "0.25.5",
     "typescript": "5.8.3"
   }
