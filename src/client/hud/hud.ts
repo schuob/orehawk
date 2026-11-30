@@ -1,6 +1,6 @@
 import { CRAFT, HQ_HP, ORDERS, ORDER_TYPES, TICK_RATE, TILE, UNITS, UNIT_TYPES, type UnitType } from '../../sim/config';
 import { type GameMap, Terrain } from '../../sim/map';
-import { repairPaused, rigCount, type World } from '../../sim/sim';
+import { pickupTarget, repairPaused, rigCount, type World } from '../../sim/sim';
 import type { Music } from '../audio/music';
 import { bindVolume, volumeHtml } from './menus';
 
@@ -189,7 +189,9 @@ export class Hud {
     const waiting = state.units.filter((u) => u.side === 0 && u.state === 'waiting').length;
     const info: string[] = [];
     if (queued.length) info.push('Building: ' + queued.map((j) => UNITS[j.type].name + ' ' + Math.ceil(j.ticksLeft / TICK_RATE) + 's').join(', '));
-    if (waiting) info.push('Ready to pick up: ' + waiting + ' (fly over, E)');
+    const pick = pickupTarget(state, me);
+    if (pick) info.push('<b>E</b>  pick up ' + UNITS[pick.type].name);
+    else if (waiting) info.push('Ready to pick up: ' + waiting + ' (fly over, E)');
     const carried = me.carrying === null ? undefined : state.units.find((u) => u.id === me.carrying);
     const showCards = ui.buyOpen && !carried;
     this.set('buyHead', showCards ? 'open' : carried ? 'carry' : 'closed', () => {

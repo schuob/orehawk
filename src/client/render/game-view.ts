@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CRAFT, HQ_HP, UNITS, type UnitType } from '../../sim/config';
-import type { World } from '../../sim/sim';
+import { type World, pickupTarget } from '../../sim/sim';
 import type { Bullet, Side } from '../../sim/types';
 import type { Sfx } from '../audio/sfx';
 import { type Interp, type Vec2, craftKey, toW } from '../game/interp';
@@ -81,6 +81,8 @@ export class GameView {
   private body: Record<UnitType, THREE.InstancedMesh>;
   private tops: { crawler: THREE.InstancedMesh; flak: THREE.InstancedMesh };
   private marks: THREE.InstancedMesh;
+  private pickRing: THREE.Mesh;
+  private pickKey: THREE.Sprite;
   private structs = new Map<number, StructView>();
   private crafts: CraftModel[];
   readonly glow: Particles;
@@ -186,6 +188,18 @@ export class GameView {
     this.marks.frustumCulled = false;
     this.marks.renderOrder = 3;
     this.scene.add(this.marks);
+    // Pick-up highlight: the unit E grabs right now (same pickupTarget() the sim uses).
+    // A crisp full-res ring on the ground plus a floating "E" key cap, both on the FX layer.
+    this.pickRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.78, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: TEAM_HI[0], transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+    this.pickRing.renderOrder = 4;
+    this.pickRing.visible = false;
+    this.pickRing.layers.set(LAYER.FX);
+    this.pickKey = new THREE.Sprite(new THREE.SpriteMaterial({ map: keyCapTexture('E'), transparent: true, depthTest: false, depthWrite: false }));
+    this.pickKey.scale.set(0.8, 0.8, 1);
+    this.pickKey.renderOrder = 5;
+    this.pickKey.visible = false;
+    this.pickKey.layers.set(LAYER.FX);
+    this.scene.add(this.pickRing, this.pickKey);
     this.crafts = [craftModel(0, geos), craftModel(1, geos)];
     for (const c of this.crafts) this.scene.add(c.group);
     this.glow = new Particles(1400, glowTexture(), true, 400);
@@ -752,6 +766,10 @@ export class GameView {
     const counts: Record<UnitType, number> = { drone: 0, scout: 0, crawler: 0, flak: 0 };
     const topCounts = { crawler: 0, flak: 0 };
     let marks = 0;
+    const me = world.state.crafts[0];
+    const pick = me ? pickupTarget(world.state, me) : null;
+    this.pickRing.visible = false;
+    this.pickKey.visible = false;
     for (const u of world.state.units) {
       if (u.state === 'carried') continue;
       const p = interp.get(u.id, u.x, u.y, alpha, this.v2);
@@ -795,6 +813,15 @@ export class GameView {
         flashArr(top)[j] = flash;
       }
       if (moving && u.type !== 'drone') this.emitTrail(u.id, x, gy, z, ang, u.type === 'scout' ? 0.07 : 0.12, u.type === 'scout' ? 0.8 : 1.1);
+      if (u === pick) {
+        const k = 0.5 + 0.5 * Math.sin(t * 6);
+        this.pickRing.visible = true;
+        this.pickRing.position.set(x, gy + 0.08, z);
+        this.pickRing.scale.setScalar(1 + 0.12 * k);
+        (this.pickRing.material as THREE.MeshBasicMaterial).opacity = 0.65 + 0.35 * k;
+        this.pickKey.visible = true;
+        this.pickKey.position.set(x, y + 1.35 + 0.08 * Math.sin(t * 4), z);
+      }
       if (u.state === 'waiting' && u.side === 0 && marks < 160) {
         this.pos.set(x, gy + 0.06, z);
         const k = 1.3 + 0.15 * Math.sin(t * 5);
@@ -979,6 +1006,30 @@ function angDiff(a: number, b: number): number {
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
+}
+
+/** A small rounded key cap with a letter, for the pick-up hint. */
+function keyCapTexture(letter: string): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  if (g) {
+    g.fillStyle = 'rgba(12,16,28,0.88)';
+    g.strokeStyle = '#9cc7ff';
+    g.lineWidth = 4;
+    g.beginPath();
+    g.roundRect(6, 6, 52, 52, 12);
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 36px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(letter, 32, 34);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 /** Shadow-only twins of the instanced unit meshes (they share instance matrices). */
