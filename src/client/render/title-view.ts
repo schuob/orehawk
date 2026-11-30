@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Particles, glowTexture } from './fx';
 import { type CraftModel, type UnitGeos, craftModel, planetGeometry } from './models';
+import { TITLE_HAZE, skyTexture } from './look';
 import { LAYER, lightAllLayers } from './pixel-pass';
 import { type TerrainBuild, rng } from './terrain';
 import { VW } from './vox-craft';
@@ -24,22 +25,9 @@ export class TitleView {
     readonly terrain: TerrainBuild,
     geos: UnitGeos,
   ) {
-    const bg = document.createElement('canvas');
-    bg.width = 4;
-    bg.height = 256;
-    const g = bg.getContext('2d');
-    if (g) {
-      const gr = g.createLinearGradient(0, 0, 0, 256);
-      gr.addColorStop(0, '#05060a');
-      gr.addColorStop(0.55, '#121119');
-      gr.addColorStop(1, '#2a2632');
-      g.fillStyle = gr;
-      g.fillRect(0, 0, 4, 256);
-    }
-    const bgTex = new THREE.CanvasTexture(bg);
-    bgTex.colorSpace = THREE.SRGBColorSpace;
-    this.scene.background = bgTex;
-    this.scene.fog = new THREE.Fog(0x1c1a24, 26, 70);
+    // Sky dome with a low sun glow; the distant hills fade into dusty haze in front of it.
+    this.scene.background = skyTexture();
+    this.scene.fog = new THREE.Fog(TITLE_HAZE, 26, 70);
     this.hemi = new THREE.HemisphereLight(0xb8c0ff, 0x302a38, 0.8);
     this.sun = new THREE.DirectionalLight(0xffe6cc, 2.4);
     this.sun.position.set(-30, 30, -40);
@@ -60,7 +48,8 @@ export class TitleView {
     const starPos = new Float32Array(900 * 3);
     for (let i = 0; i < 900; i++) {
       const a = R() * Math.PI * 2;
-      const e = 0.04 + R() * 1.2;
+      // Stars stay above the glowing horizon band.
+      const e = 0.22 + R() * 1.05;
       const r = 300;
       starPos.set([Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r, Math.sin(a) * Math.cos(e) * r], i * 3);
     }

@@ -5,6 +5,77 @@ import * as THREE from 'three';
  * lighting environment (sky and reflections) used by the battlefield and the title.
  */
 
+/** Where the low, setting sun glows in the sky (the title's key light comes from the same side). */
+export const SKY_SUN = new THREE.Vector3(-0.6, 0.12, -0.8).normalize();
+/** Haze colours the fog fades into: dusty rose on the title, a deeper warm dusk over the battlefield. */
+export const TITLE_HAZE = 0x4a2a36;
+export const GAME_HAZE = 0x3a2630;
+
+let sky: THREE.DataTexture | null = null;
+
+/**
+ * The sky dome as an HDR equirectangular texture (built once, shared): deep indigo overhead,
+ * violet above a warm dusty horizon, a hot sun disc with a wide orange glow, and dark haze
+ * below the horizon (all the top-down battle camera ever sees of it, past the map edges).
+ * Linear light; the sun core is bright enough to bloom.
+ */
+export function skyTexture(): THREE.DataTexture {
+  if (sky) return sky;
+  const W = 1024;
+  const H = 512;
+  const data = new Uint16Array(W * H * 4);
+  const lin = (hex: number, k = 1): THREE.Color => new THREE.Color(hex).multiplyScalar(k);
+  const zenith = lin(0x07061a);
+  const mid = lin(0x2a1840);
+  const horizon = lin(0xa0584e);
+  const below = lin(0x5a3038);
+  const ground = lin(0x1a1018);
+  const glowCol = lin(0xff9a50);
+  const sunCol = lin(0xfff0d0);
+  const sx = SKY_SUN.x;
+  const sy = SKY_SUN.y;
+  const sz = SKY_SUN.z;
+  const c = new THREE.Color();
+  const toHalf = THREE.DataUtils.toHalfFloat;
+  for (let j = 0; j < H; j++) {
+    // Row 0 is the bottom of the texture (straight down); three's equirect mapping uses asin(y).
+    const el = ((j + 0.5) / H - 0.5) * Math.PI;
+    const y = Math.sin(el);
+    const ce = Math.cos(el);
+    if (y >= 0) {
+      if (y < 0.28) c.copy(horizon).lerp(mid, Math.pow(y / 0.28, 0.8));
+      else c.copy(mid).lerp(zenith, Math.pow((y - 0.28) / 0.72, 0.6));
+    } else {
+      const t = Math.min(1, -y / 0.4);
+      c.copy(below).lerp(ground, t * t * (3 - 2 * t));
+    }
+    const r0 = c.r;
+    const g0 = c.g;
+    const b0 = c.b;
+    for (let i = 0; i < W; i++) {
+      const az = ((i + 0.5) / W - 0.5) * Math.PI * 2;
+      const s = Math.max(0, ce * Math.cos(az) * sx + y * sy + ce * Math.sin(az) * sz);
+      // Sun: a small hot core, a tight halo, and a wide warm glow that hugs the horizon.
+      const core = Math.pow(s, 2400) * 40;
+      const halo = Math.pow(s, 90) * 1.1;
+      const wide = Math.pow(s, 6) * 0.45 * Math.exp(-Math.abs(y) * 5);
+      const k = (i + j * W) * 4;
+      data[k] = toHalf(r0 + core * sunCol.r + (halo + wide) * glowCol.r);
+      data[k + 1] = toHalf(g0 + core * sunCol.g + (halo + wide) * glowCol.g);
+      data[k + 2] = toHalf(b0 + core * sunCol.b + (halo + wide) * glowCol.b);
+      data[k + 3] = toHalf(1);
+    }
+  }
+  sky = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
+  sky.mapping = THREE.EquirectangularReflectionMapping;
+  sky.colorSpace = THREE.LinearSRGBColorSpace;
+  sky.magFilter = THREE.LinearFilter;
+  sky.minFilter = THREE.LinearFilter;
+  sky.generateMipmaps = false;
+  sky.needsUpdate = true;
+  return sky;
+}
+
 /**
  * Colour grade, run on the linear HDR frame after bloom and before tone mapping:
  * a little more saturation and contrast, cool shadows and warm highlights, and a soft vignette.
