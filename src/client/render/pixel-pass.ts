@@ -3,8 +3,8 @@ import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 
 /**
  * Layers used by the pixel pipeline.
- *  WORLD  terrain, pads' team rings/halos, ore crystals, cable: full resolution, drawn first.
- *  PIXEL  voxel units, craft, buildings, voxel debris: drawn at 1/factor resolution, upscaled nearest + 1-px outline.
+ *  WORLD  terrain, buildings, pads' team rings/halos, ore crystals, cable: full resolution, drawn first.
+ *  PIXEL  voxel units, craft, voxel debris: drawn at 1/factor resolution, upscaled nearest + 1-px outline.
  *  FX     particles, beams, sparks, health bars: full resolution, drawn last (after the pixel composite).
  *  PROXY  invisible full-res twins of PIXEL meshes that only cast shadows onto the full-res world.
  */
@@ -121,7 +121,10 @@ export class PixelScenePass extends Pass {
       uniforms: { map: { value: null }, depthMap: { value: null }, texel: { value: new THREE.Vector2() }, outline: { value: 1 }, outlineColor: { value: this.outlineColor } },
       vertexShader: COMP_VS,
       fragmentShader: COMP_FS,
-      depthTest: false,
+      // Depth-tested against the full-res world (buildings, terrain): a unit behind a
+      // building is cut off on the building's crisp edge, and the outline never draws
+      // over a building that stands in front of the unit.
+      depthTest: true,
       depthWrite: true,
     });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);

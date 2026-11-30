@@ -190,13 +190,15 @@ export class GameView {
     this.scene.add(this.marks);
     // Pick-up highlight: the unit E grabs right now (same pickupTarget() the sim uses).
     // A crisp full-res ring on the ground plus a floating "E" key cap, both on the FX layer.
-    this.pickRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.78, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: TEAM_HI[0], transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-    this.pickRing.renderOrder = 4;
+    // HDR colour (>1) so the ring blooms; depthTest off and a high renderOrder so no building hides it.
+    const ringCol = new THREE.Color(TEAM_HI[0]).multiplyScalar(2.2);
+    this.pickRing = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: pickRingTexture(), color: ringCol, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: true }));
+    this.pickRing.renderOrder = 50;
     this.pickRing.visible = false;
     this.pickRing.layers.set(LAYER.FX);
     this.pickKey = new THREE.Sprite(new THREE.SpriteMaterial({ map: keyCapTexture('E'), transparent: true, depthTest: false, depthWrite: false }));
-    this.pickKey.scale.set(0.8, 0.8, 1);
-    this.pickKey.renderOrder = 5;
+    this.pickKey.scale.set(1.05, 1.05, 1);
+    this.pickKey.renderOrder = 51;
     this.pickKey.visible = false;
     this.pickKey.layers.set(LAYER.FX);
     this.scene.add(this.pickRing, this.pickKey);
@@ -737,8 +739,9 @@ export class GameView {
       if (v.hq) {
         const side = s.side ?? 0;
         const b = v.hq.beacon;
-        this.glow.draw(x + b.x, b.y, z + b.z, 0.9 + 0.45 * pulse, TEAM_HI[side], 0.8);
-        this.glow.draw(x + b.x, b.y, z + b.z, 0.3, 0xffffff, 1);
+        v.hq.update(t);
+        this.glow.draw(x + b.x, b.y, z + b.z, 0.6 + 0.3 * pulse, TEAM_HI[side], 0.7);
+        this.glow.draw(x + b.x, b.y, z + b.z, 0.22, 0xffffff, 1);
         const pct = Math.max(0, s.hp) / HQ_HP;
         this.bars.bar(x, 3.5, z, 2.2, pct, pct > 0.3 ? 0x62e07a : 0xff6a4a);
       } else if (v.rig) {
@@ -747,6 +750,7 @@ export class GameView {
           v.side = s.side;
         }
         const r = v.rig;
+        r.update(t + s.id * 0.37);
         r.crystal.rotation.y = t * 1.2 + s.id;
         r.crystal.position.y = 2.95 + Math.sin(t * 2 + s.id) * 0.06;
         this.glow.draw(x, r.crystal.position.y, z, 1.0 + 0.4 * pulse, ORE, 0.75);
@@ -817,10 +821,11 @@ export class GameView {
         const k = 0.5 + 0.5 * Math.sin(t * 6);
         this.pickRing.visible = true;
         this.pickRing.position.set(x, gy + 0.08, z);
-        this.pickRing.scale.setScalar(1 + 0.12 * k);
-        (this.pickRing.material as THREE.MeshBasicMaterial).opacity = 0.65 + 0.35 * k;
+        this.pickRing.scale.setScalar(1.1 - 0.2 * k);
+        this.pickRing.rotation.y = t * 0.8;
+        (this.pickRing.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.45 * k;
         this.pickKey.visible = true;
-        this.pickKey.position.set(x, y + 1.35 + 0.08 * Math.sin(t * 4), z);
+        this.pickKey.position.set(x, y + 1.55 + 0.12 * Math.sin(t * 4), z);
       }
       if (u.state === 'waiting' && u.side === 0 && marks < 160) {
         this.pos.set(x, gy + 0.06, z);
@@ -1008,28 +1013,68 @@ function angDiff(a: number, b: number): number {
   return d;
 }
 
-/** A small rounded key cap with a letter, for the pick-up hint. */
+/** A bright key cap with a dark letter and a dark rim, for the pick-up hint: reads on any background. */
 function keyCapTexture(letter: string): THREE.Texture {
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = c.height = 128;
   const g = c.getContext('2d');
   if (g) {
-    g.fillStyle = 'rgba(12,16,28,0.88)';
-    g.strokeStyle = '#9cc7ff';
-    g.lineWidth = 4;
+    g.fillStyle = 'rgba(6,8,14,0.9)';
     g.beginPath();
-    g.roundRect(6, 6, 52, 52, 12);
+    g.roundRect(6, 10, 116, 112, 24);
     g.fill();
-    g.stroke();
-    g.fillStyle = '#ffffff';
-    g.font = 'bold 36px system-ui, sans-serif';
+    g.fillStyle = '#ffd23f';
+    g.beginPath();
+    g.roundRect(14, 14, 100, 96, 18);
+    g.fill();
+    g.fillStyle = '#fff2b0';
+    g.fillRect(28, 20, 72, 6);
+    g.fillStyle = '#14161c';
+    g.font = 'bold 74px system-ui, sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(letter, 32, 34);
+    g.fillText(letter, 64, 66);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+/** Ground ring for the pick-up target: a crisp bright band with a soft glow either side. */
+function pickRingTexture(): THREE.Texture {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  if (g) {
+    const m = S / 2;
+    const gr = g.createRadialGradient(m, m, 0, m, m, m);
+    gr.addColorStop(0.55, 'rgba(255,255,255,0)');
+    gr.addColorStop(0.72, 'rgba(255,255,255,0.35)');
+    gr.addColorStop(0.76, 'rgba(255,255,255,1)');
+    gr.addColorStop(0.82, 'rgba(255,255,255,1)');
+    gr.addColorStop(0.86, 'rgba(255,255,255,0.35)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, S, S);
+    // four inward chevrons
+    g.fillStyle = 'rgba(255,255,255,1)';
+    for (let k = 0; k < 4; k++) {
+      g.save();
+      g.translate(m, m);
+      g.rotate((k * Math.PI) / 2);
+      g.beginPath();
+      g.moveTo(0, -m * 0.56);
+      g.lineTo(-14, -m * 0.7);
+      g.lineTo(14, -m * 0.7);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 /** Shadow-only twins of the instanced unit meshes (they share instance matrices). */

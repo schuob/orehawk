@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import type { UnitType } from '../../sim/config';
 import { type TeamMaterial, voxTeamMaterial } from './vox';
 import { type CraftGeos, type VoxCraftModel, craftGeometries, voxCraftModel } from './vox-craft';
-import { type VoxHQModel, type VoxRigModel, voxHQModel, voxRigModel } from './vox-structures';
+import { type HQModel as PolyHQ, type RigModel as PolyRig, hqModel as polyHQ, rigModel as polyRig } from './structures';
 import { type VoxUnitGeos, voxUnitGeometries, voxUnitModel } from './vox-units';
 
 /*
- * The game's models: voxel units, craft and buildings (vox-*.ts), drawn through
- * the pixel layer. This file keeps the shapes game-view, title-view and icons use.
+ * The game's models: voxel units and craft (vox-*.ts), drawn through the pixel
+ * layer, and smooth full-res buildings (structures.ts). This file keeps the shapes game-view, title-view and icons use.
  */
 
 export const TEAM = [0x3d8bff, 0xff3b30] as const;
@@ -52,10 +52,11 @@ export function craftModel(side: 0 | 1, geos: UnitGeos): CraftModel {
   });
 }
 
-export type HQModel = VoxHQModel;
-export type RigModel = VoxRigModel;
-export const hqModel = voxHQModel;
-export const rigModel = voxRigModel;
+/** Buildings are smooth full-res models (structures.ts), not voxels. */
+export type HQModel = PolyHQ;
+export type RigModel = PolyRig;
+export const hqModel = polyHQ;
+export const rigModel = polyRig;
 
 export function planetGeometry(): THREE.BufferGeometry {
   const g = new THREE.IcosahedronGeometry(1, 1);
