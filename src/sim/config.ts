@@ -51,8 +51,8 @@ export function orderAllowed(type: UnitType, order: OrderType): boolean {
   return ordersFor(type).includes(order);
 }
 
-/** Defend: a guard stays within this distance of its rig (or HQ)... */
-export const DEFEND_LEASH = 2 * TILE;
+/** Defend: a guard returns to within this distance of its rig or HQ (inside the recharge radius)... */
+export const DEFEND_LEASH = 1200;
 /** ...and goes after enemies that come within this distance of it. */
 export const DEFEND_RADIUS = 5 * TILE;
 

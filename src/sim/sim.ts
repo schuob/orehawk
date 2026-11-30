@@ -3,6 +3,8 @@ import {
   CAPTURE_CREWS,
   CHASE_RADIUS,
   CRAFT,
+  DEFEND_LEASH,
+  DEFEND_RADIUS,
   HQ_HP,
   INCOME_PERIOD,
   INCOME_PER_STRUCTURE,
@@ -182,6 +184,8 @@ function applyCommand(world: World, craft: Craft, cmd: Command): void {
           carried.homeY = craft.y;
           carried.wpX = craft.x;
           carried.wpY = craft.y;
+          // A defender picks its post afresh from the new drop point.
+          delete carried.guard;
           craft.carrying = null;
         }
       }
@@ -603,7 +607,52 @@ function updateUnit(world: World, u: Unit): void {
       moveUnitToward(world, u, hq.x, hq.y);
       break;
     }
+    case 'defend': {
+      const post = guardPost(state, u);
+      const near = (t: Target | null): boolean => {
+        if (!t) return false;
+        const [ex, ey] = targetPos(t);
+        return dist2(ex, ey, post.x, post.y) <= DEFEND_RADIUS * DEFEND_RADIUS;
+      };
+      // Stand and fight only over the post; away from it, shoot what's in range on the way back.
+      if (engaged && near(findTarget(state, u, spec.range))) break;
+      // Go after an enemy that comes within the guard radius of the post, then come back.
+      const reach = DEFEND_RADIUS + DEFEND_LEASH;
+      const intruder = findTarget(state, u, reach);
+      if (intruder && near(intruder)) {
+        const [ex, ey] = targetPos(intruder);
+        moveUnitToward(world, u, ex, ey);
+        break;
+      }
+      if (dist2(post.x, post.y, u.x, u.y) > DEFEND_LEASH * DEFEND_LEASH) moveUnitToward(world, u, post.x, post.y);
+      break;
+    }
   }
+}
+
+/**
+ * The structure a defending unit guards: the rig its side owns nearest to where it was
+ * dropped, or its HQ when the side owns no rig. If the rig is lost, it re-picks the nearest
+ * owned rig from where it stands (or the HQ).
+ */
+function guardPost(state: GameState, u: Unit): Structure {
+  const cur = u.guard === undefined ? undefined : state.structures.find((s) => s.id === u.guard);
+  if (cur && cur.side === u.side) return cur;
+  const fromX = u.guard === undefined ? u.homeX : u.x;
+  const fromY = u.guard === undefined ? u.homeY : u.y;
+  let best: Structure | null = null;
+  let bestD = Infinity;
+  for (const s of state.structures) {
+    if (s.kind !== 'rig' || s.side !== u.side) continue;
+    const d = dist2(s.x, s.y, fromX, fromY);
+    if (d < bestD || (d === bestD && best !== null && s.id < best.id)) {
+      bestD = d;
+      best = s;
+    }
+  }
+  const post = best ?? hqOf(state, u.side);
+  u.guard = post.id;
+  return post;
 }
 
 /**

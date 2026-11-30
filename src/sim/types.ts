@@ -41,6 +41,8 @@ export interface Unit {
   wpX: number;
   wpY: number;
   cooldown: number;
+  /** Defend order: id of the structure this unit guards (picked when it starts defending). */
+  guard?: number;
 }
 
 export interface Structure {

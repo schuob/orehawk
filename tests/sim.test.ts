@@ -4,6 +4,7 @@ import { CpuPlayer } from '../src/sim/ai';
 import { CAPTURE_CREWS, CRAFT, INCOME_PERIOD, INCOME_PER_STRUCTURE, ORDERS, type OrderType, START_ORE, TILE, UNITS, type UnitType, ordersFor } from '../src/sim/config';
 import { hashState } from '../src/sim/hash';
 import { Terrain, buildMap, terrainAt } from '../src/sim/map';
+// (Terrain and terrainAt are also used by the defend tests.)
 import { createWorld, hqOf, pickupTarget, step, type World } from '../src/sim/sim';
 import { type Command, EMPTY_COMMAND } from '../src/sim/types';
 
@@ -113,6 +114,93 @@ describe('orders', () => {
       step(world, [a.think(world), b.think(world)]);
       for (const u of world.state.units) if (u.order) assert.ok(ordersFor(u.type).includes(u.order), `${u.type} got ${u.order}`);
     }
+  });
+});
+
+describe('defend nearest rig', () => {
+  function unit(world: World, side: 0 | 1, type: UnitType, x: number, y: number, order: OrderType | null): number {
+    const id = world.state.nextId++;
+    world.state.units.push({
+      id, side, type, x, y, hp: UNITS[type].hp, power: 3000,
+      state: 'active', order, homeX: x, homeY: y, wpX: x, wpY: y, cooldown: 0,
+    });
+    return id;
+  }
+  const rigs = (world: World) => world.state.structures.filter((s) => s.kind === 'rig');
+  const quiet = (world: World): void => {
+    world.state.crafts[0].respawn = 1e9;
+    world.state.crafts[1].respawn = 1e9;
+  };
+  const get = (world: World, id: number) => world.state.units.find((u) => u.id === id);
+
+  it('goes to the owned rig nearest its drop point and stays by it', () => {
+    const world = createWorld(1);
+    quiet(world);
+    const hq = hqOf(world.state, 0);
+    // Own two rigs: the nearer one to the drop point must be picked.
+    const sorted = [...rigs(world)].sort((a, b) => Math.hypot(a.x - hq.x, a.y - hq.y) - Math.hypot(b.x - hq.x, b.y - hq.y));
+    const near = sorted[0]!;
+    const far = sorted[2]!;
+    near.side = 0;
+    far.side = 0;
+    const id = unit(world, 0, 'crawler', hq.x, hq.y, 'defend');
+    run(world, 20 * 60);
+    const u = get(world, id)!;
+    assert.equal(u.guard, near.id);
+    assert.ok(Math.hypot(u.x - near.x, u.y - near.y) <= 1200 + UNITS.crawler.speed, 'by the rig: ' + Math.hypot(u.x - near.x, u.y - near.y));
+    run(world, 20 * 20);
+    assert.ok(Math.hypot(get(world, id)!.x - near.x, get(world, id)!.y - near.y) <= 1300, 'still by the rig');
+  });
+
+  it('chases off an enemy that comes near the rig, then returns', () => {
+    const world = createWorld(1);
+    quiet(world);
+    const rig = rigs(world)[0]!;
+    rig.side = 0;
+    const id = unit(world, 0, 'scout', rig.x, rig.y, 'defend');
+    // An enemy drone crew parked 4.5 tiles from the rig: outside the scout's 4-tile range, inside the guard radius.
+    let ex = rig.x + 4500;
+    let ey = rig.y;
+    for (const [dx, dy] of [[4500, 0], [-4500, 0], [0, 4500], [0, -4500]] as const) {
+      if (terrainAt(world.map, rig.x + dx, rig.y + dy) === Terrain.Ground) {
+        ex = rig.x + dx;
+        ey = rig.y + dy;
+        break;
+      }
+    }
+    const enemy = unit(world, 1, 'drone', ex, ey, 'hold');
+    let fired = false;
+    for (let t = 0; t < 20 * 60 && get(world, enemy); t++) {
+      step(world, [{ ...EMPTY_COMMAND }, { ...EMPTY_COMMAND }]);
+      if (world.state.shots.some((s) => s.side === 0)) fired = true;
+      const e = get(world, enemy);
+      if (e && e.hp <= 0) break;
+    }
+    assert.ok(fired, 'the guard opened fire');
+    assert.ok(!get(world, enemy) || get(world, enemy)!.hp <= 0, 'the intruder is destroyed');
+    run(world, 20 * 30);
+    const u = get(world, id)!;
+    assert.ok(Math.hypot(u.x - rig.x, u.y - rig.y) <= 1300, 'back by the rig');
+  });
+
+  it('guards the HQ when its side owns no rig, and re-picks when its rig is lost', () => {
+    const world = createWorld(1);
+    quiet(world);
+    const hq = hqOf(world.state, 0);
+    const id = unit(world, 0, 'flak', hq.x + 3000, hq.y - 3000, 'defend');
+    run(world, 20 * 40);
+    let u = get(world, id)!;
+    assert.equal(u.guard, hq.id);
+    assert.ok(Math.hypot(u.x - hq.x, u.y - hq.y) <= 1300, 'by the HQ');
+
+    const rig = [...rigs(world)].sort((a, b) => Math.hypot(a.x - hq.x, a.y - hq.y) - Math.hypot(b.x - hq.x, b.y - hq.y))[0]!;
+    rig.side = 0;
+    u.guard = rig.id;
+    run(world, 20 * 5);
+    rig.side = 1;
+    run(world, 2);
+    u = get(world, id)!;
+    assert.equal(u.guard, hq.id, 'rig lost: back to the HQ');
   });
 });
 

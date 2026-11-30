@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { TILE, UNITS, UNIT_TYPES, type OrderType, type UnitType } from '../src/sim/config';
+import { TILE, UNITS, UNIT_TYPES, type OrderType, type UnitType, ordersFor } from '../src/sim/config';
 import { Terrain, terrainAt } from '../src/sim/map';
 import { createWorld, hqOf, step } from '../src/sim/sim';
 import { EMPTY_COMMAND } from '../src/sim/types';
@@ -27,6 +27,7 @@ function run(type: UnitType, order: OrderType, tx: number, ty: number): Outcome 
   const id = st.nextId++;
   st.units.push({ id, side: 0, type, x, y, hp: UNITS[type].hp, power: 3000, state: 'active', order, homeX: x, homeY: y, wpX: x, wpY: y, cooldown: 0 });
   const enemyHq = hqOf(st, 1);
+  const ownHq = hqOf(st, 0);
   const hist: [number, number][] = [];
   const travelled: number[] = [];
   for (let t = 0; t < MAX_TICKS; t++) {
@@ -39,6 +40,8 @@ function run(type: UnitType, order: OrderType, tx: number, ty: number): Outcome 
     if (order === 'assault' && (fighting || toHq <= 2 * TILE)) return 'goal';
     if (order === 'claim' && type !== 'drone' && st.structures.some((s) => s.kind === 'rig' && s.side !== 0 && Math.hypot(s.x - u.x, s.y - u.y) <= 1500)) return 'goal';
     if (order === 'patrol' && t > 20 * 45) return 'goal';
+    // Defend with no rig owned: guard the own HQ.
+    if (order === 'defend' && Math.hypot(u.x - ownHq.x, u.y - ownHq.y) <= 1300) return 'goal';
     const prev = hist[hist.length - 1];
     travelled.push((travelled[travelled.length - 1] ?? 0) + (prev ? Math.hypot(u.x - prev[0], u.y - prev[1]) : 0));
     hist.push([u.x, u.y]);
@@ -85,8 +88,8 @@ describe('routing', () => {
     const list = starts(5);
     assert.ok(list.length > 120, 'enough start tiles: ' + list.length);
     for (const type of UNIT_TYPES)
-      for (const order of ['patrol', 'claim', 'assault'] as OrderType[]) {
-        if (order === 'claim' && type !== 'drone') continue;
+      for (const order of ['patrol', 'claim', 'defend', 'assault'] as OrderType[]) {
+        if (!ordersFor(type).includes(order)) continue;
         for (const [tx, ty] of list) {
           const r = run(type, order, tx, ty);
           if (r !== 'goal') bad.push(`${type} ${order} from (${tx},${ty}): ${r}`);
