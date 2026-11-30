@@ -112,7 +112,7 @@ export const CSS = `
 .sub { font-size: 20px; font-weight: 700; color: #eee8fa; margin: 18px 0 24px; text-shadow: 0 2px 6px rgba(0,0,0,0.6); }
 .logo.small { font-size: clamp(40px, 6vw, 72px); }
 .lobby .tagline { max-width: min(720px, calc(100vw - 40px)); text-align: center; }
-.lobby .note { margin-top: 22px; font-size: 14px; font-weight: 600; color: #e2dcf2; text-shadow: 0 1px 4px rgba(0,0,0,0.8); text-align: center; max-width: min(620px, calc(100vw - 40px)); }
+.lobby .note { margin-top: 22px; font-size: 14px; font-weight: 700; color: #e2dcf2; paint-order: stroke fill; -webkit-text-stroke: 0.22em var(--ink); text-shadow: 0 1px 4px rgba(0,0,0,0.8); text-align: center; max-width: min(620px, calc(100vw - 40px)); }
 .lobby .lbl { font-size: 13px; }
 .room { font-family: var(--font); font-size: clamp(48px, 8vw, 88px); font-weight: 900; letter-spacing: 6px; color: var(--ore); text-shadow: 0 0.06em 0 var(--ink), 0 0 24px rgba(255,207,90,0.45); margin: 4px 0 18px; }
 .linkbox { display: flex; gap: 10px; align-items: center; padding: 10px; pointer-events: auto; border-radius: 999px; }
