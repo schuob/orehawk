@@ -188,7 +188,7 @@ export class App {
     const hit = this.gameView.aimPoint(p.nx, p.ny, ses.world);
     this.reticle.classList.toggle('hot', !!hit?.onCraft);
     this.reticle.classList.toggle('firing', ses.keyboard.mouseFire);
-    const c = ses.world.state.crafts[0];
+    const c = ses.world.state.crafts[ses.me];
     if (hit && ses.keyboard.mouseFire && c.respawn === 0 && c.carrying === null) {
       const ax = hit.x - c.x / TILE;
       const az = hit.z - c.y / TILE;

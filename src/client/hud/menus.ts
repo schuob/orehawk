@@ -138,6 +138,10 @@ export interface EndData {
   rigs: number;
   ore: number;
   difficulty: Difficulty;
+  /** An online match (no "play again": you need a new room). */
+  online?: boolean;
+  /** Replaces the usual sub-heading, e.g. "Your opponent left". */
+  note?: string;
 }
 
 export class EndMenu {
@@ -150,23 +154,26 @@ export class EndMenu {
       ['Time', mins + ':' + secs, ''],
       ['Rigs held', data.rigs + '/6', ''],
       ['Ore earned', data.ore.toLocaleString(), 'color: var(--ore)'],
-      ['Difficulty', data.difficulty === 'easy' ? 'Easy' : 'Normal', ''],
+      data.online ? ['Mode', 'Online', ''] : ['Difficulty', data.difficulty === 'easy' ? 'Easy' : 'Normal', ''],
     ];
+    const sub = data.note ?? (data.won ? 'Rival HQ destroyed' : 'Your HQ was destroyed');
+    const againHtml = data.online ? '' : '<button class="btn primary" data-a="again">Play again &nbsp;(Enter)</button>';
     this.root = document.createElement('div');
     this.root.className = 'layer';
     this.root.innerHTML = `
       <div class="vignette"></div>
       <div class="menu">
         <div class="logo ${data.won ? '' : 'lost'}">${data.won ? 'VICTORY' : 'HQ LOST'}</div>
-        <div class="sub">${data.won ? 'Rival HQ destroyed' : 'Your HQ was destroyed'}</div>
+        <div class="sub">${esc(sub)}</div>
         <div class="glass stats">${stats.map(([k, v, st]) => `<div><div class="lbl">${k}</div><div class="v" style="${st}">${v}</div></div>`).join('')}</div>
         <div class="btns row">
-          <button class="btn primary" data-a="again">Play again &nbsp;(Enter)</button>
-          <button class="btn" data-a="title">Title &nbsp;(T)</button>
+          ${againHtml}
+          <button class="btn${data.online ? ' primary' : ''}" data-a="title">Title &nbsp;(T)</button>
         </div>
       </div>`;
     parent.appendChild(this.root);
-    (this.root.querySelector('[data-a="again"]') as HTMLButtonElement).onclick = again;
+    const againBtn = this.root.querySelector('[data-a="again"]') as HTMLButtonElement | null;
+    if (againBtn) againBtn.onclick = again;
     (this.root.querySelector('[data-a="title"]') as HTMLButtonElement).onclick = title;
   }
 

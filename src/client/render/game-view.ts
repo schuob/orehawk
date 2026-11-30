@@ -85,6 +85,12 @@ export class GameView {
   private pickKey: THREE.Sprite;
   private structs = new Map<number, StructView>();
   private crafts: CraftModel[];
+  /** Craft models by colour: [blue, red]. */
+  private craftModels: CraftModel[];
+  /** The side this screen's player controls. Your own side is always drawn blue. */
+  me: Side = 0;
+  /** View turned 180 degrees (red's view), so your base is at the bottom left too. */
+  private flip = false;
   readonly glow: Particles;
   readonly smoke: Particles;
   readonly sparks: Sparks;
@@ -202,7 +208,8 @@ export class GameView {
     this.pickKey.visible = false;
     this.pickKey.layers.set(LAYER.FX);
     this.scene.add(this.pickRing, this.pickKey);
-    this.crafts = [craftModel(0, geos), craftModel(1, geos)];
+    this.craftModels = [craftModel(0, geos), craftModel(1, geos)];
+    this.crafts = this.craftModels.slice();
     for (const c of this.crafts) this.scene.add(c.group);
     this.glow = new Particles(1400, glowTexture(), true, 400);
     this.smoke = new Particles(900, puffTexture(), false, 16);
@@ -251,6 +258,24 @@ export class GameView {
 
   attachTerrain(): void {
     this.scene.add(this.terrain.group);
+  }
+
+  /**
+   * Who this screen belongs to. Colours follow the player: your side is blue and the
+   * rival red, whichever sim side you play. With flip the camera looks from the other end.
+   */
+  setPlayer(me: Side, flip: boolean): void {
+    this.me = me;
+    this.flip = flip;
+    const [blue, red] = this.craftModels;
+    if (blue && red) this.crafts = me === 0 ? [blue, red] : [red, blue];
+    for (const v of this.structs.values()) this.scene.remove(v.group);
+    this.structs.clear();
+  }
+
+  /** Colour index (0 blue, 1 red) for a sim side on this screen. */
+  private col(side: Side): Side {
+    return side === this.me ? 0 : 1;
   }
 
   resize(w: number, h: number): void {
@@ -308,8 +333,8 @@ export class GameView {
     this.ndc.set(nx, ny);
     this.ray.setFromCamera(this.ndc, this.camera);
     const r = this.ray.ray;
-    const enemy = world.state.crafts[1];
-    const ep = this.craftPos[1];
+    const enemy = world.state.crafts[this.me === 0 ? 1 : 0];
+    const ep = this.craftPos[this.me === 0 ? 1 : 0];
     if (enemy.respawn === 0 && enemy.mode === 'fly' && ep) {
       this.plane.constant = -ep[1];
       if (r.intersectPlane(this.plane, this.hit) && Math.hypot(this.hit.x - ep[0], this.hit.z - ep[2]) < 1.4) {
@@ -336,10 +361,13 @@ export class GameView {
   private updateBounds(): void {
     const q = this.quad;
     this.viewQuad(q);
-    this.bx0 = Math.min(q[0] ?? 0, q[6] ?? 0);
-    this.bx1 = Math.max(q[2] ?? 0, q[4] ?? 0);
-    this.bz0 = Math.min(q[5] ?? 0, q[7] ?? 0);
-    this.bz1 = Math.max(q[1] ?? 0, q[3] ?? 0);
+    // Corners in any order (the red view is turned 180 degrees).
+    const xs = [q[0] ?? 0, q[2] ?? 0, q[4] ?? 0, q[6] ?? 0];
+    const zs = [q[1] ?? 0, q[3] ?? 0, q[5] ?? 0, q[7] ?? 0];
+    this.bx0 = Math.min(...xs);
+    this.bx1 = Math.max(...xs);
+    this.bz0 = Math.min(...zs);
+    this.bz1 = Math.max(...zs);
   }
 
   private vol(x: number, z: number): number {
@@ -415,7 +443,7 @@ export class GameView {
       const z = toW(u.y);
       const prev = this.known.get(u.id);
       if (!prev && this.inView(x, z)) {
-        this.glow.emit(x, this.ground(x, z) + 0.5, z, { life: 0.6, s0: 0.4, s1: 2.2, color: TEAM_HI[u.side], alpha: 0.9 });
+        this.glow.emit(x, this.ground(x, z) + 0.5, z, { life: 0.6, s0: 0.4, s1: 2.2, color: TEAM_HI[this.col(u.side)], alpha: 0.9 });
       }
       if (prev && u.hp < prev.hp) {
         this.hitAt.set(u.id, this.fxTime);
@@ -440,10 +468,10 @@ export class GameView {
       const rig = state.structures.find((s) => s.kind === 'rig' && Math.abs(toW(s.x) - k.x) < 0.9 && Math.abs(toW(s.y) - k.z) < 0.9);
       if (k.type === 'drone' && rig) {
         if (!this.inView(k.x, k.z)) continue;
-        this.glow.emit(k.x, y + 0.5, k.z, { life: 0.5, s0: 0.4, s1: 1.6, color: TEAM[k.side], alpha: 0.9 });
-        for (let i = 0; i < 6; i++) this.glow.emit(k.x, y + 0.4, k.z, { vx: (Math.random() - 0.5) * 0.8, vy: 2 + Math.random() * 1.5, vz: (Math.random() - 0.5) * 0.8, life: 0.6, s0: 0.22, s1: 0.06, color: TEAM_HI[k.side], delay: i * 0.04 });
+        this.glow.emit(k.x, y + 0.5, k.z, { life: 0.5, s0: 0.4, s1: 1.6, color: TEAM[this.col(k.side)], alpha: 0.9 });
+        for (let i = 0; i < 6; i++) this.glow.emit(k.x, y + 0.4, k.z, { vx: (Math.random() - 0.5) * 0.8, vy: 2 + Math.random() * 1.5, vz: (Math.random() - 0.5) * 0.8, life: 0.6, s0: 0.22, s1: 0.06, color: TEAM_HI[this.col(k.side)], delay: i * 0.04 });
       } else {
-        this.explode(k.x, y + 0.3, k.z, k.type === 'drone' ? 0.6 : k.type === 'scout' ? 0.8 : 1.15, true, TEAM[k.side]);
+        this.explode(k.x, y + 0.3, k.z, k.type === 'drone' ? 0.6 : k.type === 'scout' ? 0.8 : 1.15, true, TEAM[this.col(k.side)]);
       }
     }
     for (const s of state.shots) {
@@ -479,7 +507,7 @@ export class GameView {
       } else {
         this.glow.emit(x2, y2, z2, { life: 0.16, s0: 0.7, s1: 0.2, color: 0xfff2c2 });
         const big = shooter?.type === 'crawler';
-        this.sparks.burst(x2, y2, z2, this.n(big ? 9 : 4), big ? 5 : 3.5, 3.5, s.side === 0 ? 0x8cc4ff : 0xffa070, atCraft ? y2 - 3 : this.ground(x2, z2) + 0.03, 0.32);
+        this.sparks.burst(x2, y2, z2, this.n(big ? 9 : 4), big ? 5 : 3.5, 3.5, this.col(s.side) === 0 ? 0x8cc4ff : 0xffa070, atCraft ? y2 - 3 : this.ground(x2, z2) + 0.03, 0.32);
         this.audio?.laser(this.vol(x2, z2) * 0.8);
       }
     }
@@ -499,7 +527,7 @@ export class GameView {
       if (!prev) {
         const ci = b.side;
         const y0 = (this.craftPos[ci]?.[1] ?? 1) - 0.1;
-        if (b.side === 0) this.audio?.shot(0.9);
+        if (b.side === this.me) this.audio?.shot(0.9);
         this.bulletsSeen.set(b, { x: toW(b.x), z: toW(b.y), ttl: b.ttl, y: y0, air: this.aimedAtCraft(world, b) });
       } else {
         const enemy = this.craftPos[b.side === 0 ? 1 : 0];
@@ -513,14 +541,14 @@ export class GameView {
     for (const e of state.events) {
       if (e.kind === 'craftDown') {
         const p = this.craftPos[e.side] ?? [0, 0, 0];
-        this.explode(p[0], p[1], p[2], 1.7, true, TEAM[e.side]);
+        this.explode(p[0], p[1], p[2], 1.7, true, TEAM[this.col(e.side)]);
         // The wreck breaks into big burning pieces that fall trailing smoke.
         const gy = this.ground(p[0], p[2]);
         for (let k = 0; k < this.n(5); k++) {
           const a = Math.random() * Math.PI * 2;
-          this.debris.emit(p[0], p[1], p[2], Math.cos(a) * 2.2, 1 + Math.random() * 2, Math.sin(a) * 2.2, 0.17 + Math.random() * 0.08, k % 2 ? TEAM[e.side] : 0x2a2b36, gy, 1.6);
+          this.debris.emit(p[0], p[1], p[2], Math.cos(a) * 2.2, 1 + Math.random() * 2, Math.sin(a) * 2.2, 0.17 + Math.random() * 0.08, k % 2 ? TEAM[this.col(e.side)] : 0x2a2b36, gy, 1.6);
         }
-        if (e.side === 0) {
+        if (e.side === this.me) {
           this.trauma = Math.min(1, this.trauma + 0.85);
           this.hurt = 1;
         } else this.shake(0.5, p[0], p[2]);
@@ -529,9 +557,9 @@ export class GameView {
         if (s) {
           const x = toW(s.x);
           const z = toW(s.y);
-          this.audio?.claim(e.side === 0);
+          this.audio?.claim(e.side === this.me);
           if (this.inView(x, z, 4)) {
-            this.glow.emit(x, 0.4, z, { life: 0.9, s0: 1, s1: 7, color: TEAM[e.side], alpha: 0.8 });
+            this.glow.emit(x, 0.4, z, { life: 0.9, s0: 1, s1: 7, color: TEAM[this.col(e.side)], alpha: 0.8 });
             this.glow.emit(x, 2.95, z, { life: 0.8, s0: 1, s1: 3.5, color: ORE, alpha: 0.9 });
           }
         }
@@ -546,7 +574,7 @@ export class GameView {
             this.smoke.emit(x, 1.3, z, { vx: 0.2, vy: 1, life: 1.2, s0: 0.4, s1: 1.3, color: 0x2a2830, alpha: 0.7, delay: 0.05 });
           }
         }
-      } else if (e.kind === 'hqHit' && e.side === 0) {
+      } else if (e.kind === 'hqHit' && e.side === this.me) {
         this.audio?.alert();
       }
     }
@@ -557,7 +585,7 @@ export class GameView {
       this.craftMode[i] = mode;
       const was = this.carrying[i];
       const dropped = c.carrying === null && was !== null && was !== undefined && mode !== 'down';
-      if (i === 0) {
+      if (i === this.me) {
         if (c.carrying !== null && was === null) this.audio?.pickup();
         else if (dropped) this.audio?.drop();
       }
@@ -567,7 +595,7 @@ export class GameView {
       if (c.respawn === 0 && c.hp < (this.craftHp[i] ?? 0)) {
         this.craftHit[i] = this.fxTime;
         if (this.inView(p[0], p[2])) this.sparks.burst(p[0], p[1], p[2], this.n(5), 4, 2.5, 0xffd080, this.ground(p[0], p[2]) + 0.03, 0.35);
-        if (i === 0) {
+        if (i === this.me) {
           this.trauma = Math.min(1, this.trauma + 0.2);
           this.hurt = Math.min(1, this.hurt + 0.55);
         }
@@ -649,21 +677,22 @@ export class GameView {
     const t = this.time;
     this.terrain.update(t);
 
-    const me = state.crafts[0];
-    const hq0 = state.structures.find((s) => s.kind === 'hq' && s.side === 0);
+    const me = state.crafts[this.me];
+    const hq0 = state.structures.find((s) => s.kind === 'hq' && s.side === this.me);
     let tx: number;
     let tz: number;
     if (me.respawn > 0) {
       tx = toW(hq0?.x ?? 0);
       tz = toW(hq0?.y ?? 0);
     } else {
-      interp.get(craftKey(0), me.x, me.y, alpha, this.v2);
+      interp.get(craftKey(this.me), me.x, me.y, alpha, this.v2);
       tx = this.v2.x;
       tz = this.v2.z;
     }
     const f = this.terrain.field;
     tx = Math.max(10, Math.min(f.W - 10, tx));
-    tz = Math.max(6, Math.min(f.H - 3, tz));
+    // The camera sees further past the far edge of the view, so the limits mirror with it.
+    tz = this.flip ? Math.max(3, Math.min(f.H - 6, tz)) : Math.max(6, Math.min(f.H - 3, tz));
     if (this.snap) {
       this.target.set(tx, 0, tz);
       this.snap = false;
@@ -673,11 +702,13 @@ export class GameView {
       this.target.z += (tz - this.target.z) * k;
     }
     const cam = this.camera;
-    cam.position.set(this.target.x, DIST * Math.sin(PITCH), this.target.z + DIST * Math.cos(PITCH));
+    const fs = this.flip ? -1 : 1;
+    cam.position.set(this.target.x, DIST * Math.sin(PITCH), this.target.z + fs * DIST * Math.cos(PITCH));
     cam.lookAt(this.target);
     this.updateBounds();
-    this.sun.position.copy(this.target).add(this.sunOffset);
-    this.sun.target.position.set(this.target.x, 0, this.target.z - 3);
+    // Light from the same direction relative to the view, so both players see the same picture.
+    this.sun.position.set(this.target.x + fs * this.sunOffset.x, this.target.y + this.sunOffset.y, this.target.z + fs * this.sunOffset.z);
+    this.sun.target.position.set(this.target.x, 0, this.target.z - fs * 3);
     this.sun.target.updateMatrixWorld();
     // Screen shake: a jittery offset that grows with trauma squared, capped.
     this.trauma = Math.max(0, this.trauma - dt * 1.5);
@@ -719,14 +750,16 @@ export class GameView {
       let v = this.structs.get(s.id);
       if (!v) {
         if (s.kind === 'hq') {
-          const hq = hqModel(s.side ?? 0);
+          const hq = hqModel(this.col(s.side ?? 0));
           hq.group.position.set(x, 0, z);
+          if (this.flip) hq.group.rotation.y = Math.PI;
           v = { kind: 'hq', side: s.side, hq, group: hq.group };
         } else {
           const rig = rigModel();
           rig.group.position.set(x, 0, z);
+          if (this.flip) rig.group.rotation.y = Math.PI;
           v = { kind: 'rig', side: null, rig, group: rig.group };
-          rig.setSide(s.side);
+          rig.setSide(s.side === null ? null : this.col(s.side));
           v.side = s.side;
         }
         this.scene.add(v.group);
@@ -737,7 +770,7 @@ export class GameView {
       if (!vis) continue;
       const pulse = 0.5 + 0.5 * Math.sin(t * 3 + s.id);
       if (v.hq) {
-        const side = s.side ?? 0;
+        const side = this.col(s.side ?? 0);
         const b = v.hq.beacon;
         v.hq.update(t);
         this.glow.draw(x + b.x, b.y, z + b.z, 0.6 + 0.3 * pulse, TEAM_HI[side], 0.7);
@@ -746,7 +779,7 @@ export class GameView {
         this.bars.bar(x, 3.5, z, 2.2, pct, pct > 0.3 ? 0x62e07a : 0xff6a4a);
       } else if (v.rig) {
         if (v.side !== s.side) {
-          v.rig.setSide(s.side);
+          v.rig.setSide(s.side === null ? null : this.col(s.side));
           v.side = s.side;
         }
         const r = v.rig;
@@ -756,7 +789,7 @@ export class GameView {
         this.glow.draw(x, r.crystal.position.y, z, 1.0 + 0.4 * pulse, ORE, 0.75);
         r.halo.opacity = 0.65 + 0.3 * pulse;
         for (const side of [0, 1] as const) {
-          const pips = r.pips[side] ?? [];
+          const pips = r.pips[this.col(side)] ?? [];
           for (let i = 0; i < pips.length; i++) {
             const p = pips[i];
             if (p) p.visible = i < s.capture[side];
@@ -770,7 +803,7 @@ export class GameView {
     const counts: Record<UnitType, number> = { drone: 0, scout: 0, crawler: 0, flak: 0 };
     const topCounts = { crawler: 0, flak: 0 };
     let marks = 0;
-    const me = world.state.crafts[0];
+    const me = world.state.crafts[this.me];
     const pick = me ? pickupTarget(world.state, me) : null;
     this.pickRing.visible = false;
     this.pickKey.visible = false;
@@ -804,7 +837,7 @@ export class GameView {
       this.sc.set(s, s, s);
       this.m4.compose(this.pos, this.q, this.sc);
       mesh.setMatrixAt(i, this.m4);
-      sideArr(mesh)[i] = u.side;
+      sideArr(mesh)[i] = this.col(u.side);
       if (u.type === 'crawler' || u.type === 'flak') {
         const top = this.tops[u.type];
         const j = topCounts[u.type]++;
@@ -813,7 +846,7 @@ export class GameView {
         this.sc.set(s, s, s);
         this.m4.compose(this.pos, this.q, this.sc);
         top.setMatrixAt(j, this.m4);
-        sideArr(top)[j] = u.side;
+        sideArr(top)[j] = this.col(u.side);
         flashArr(top)[j] = flash;
       }
       if (moving && u.type !== 'drone') this.emitTrail(u.id, x, gy, z, ang, u.type === 'scout' ? 0.07 : 0.12, u.type === 'scout' ? 0.8 : 1.1);
@@ -827,7 +860,7 @@ export class GameView {
         this.pickKey.visible = true;
         this.pickKey.position.set(x, y + 1.55 + 0.12 * Math.sin(t * 4), z);
       }
-      if (u.state === 'waiting' && u.side === 0 && marks < 160) {
+      if (u.state === 'waiting' && u.side === this.me && marks < 160) {
         this.pos.set(x, gy + 0.06, z);
         const k = 1.3 + 0.15 * Math.sin(t * 5);
         this.sc.set(k, 1, k);
@@ -873,7 +906,7 @@ export class GameView {
         const lx = (a: number, b: number, t: number): number => a + (b - a) * t;
         this.beams.add(lx(s.x1, s.x2, f0), lx(s.y1, s.y2, f0), lx(s.z1, s.z2, f0), lx(s.x1, s.x2, f), lx(s.y1, s.y2, f), lx(s.z1, s.z2, f), 0.2, 0xffd890, k);
       } else {
-        this.beams.add(s.x1, s.y1, s.z1, s.x2, s.y2, s.z2, 0.16, s.side === 0 ? 0x4a96ff : 0xff4a3a, k);
+        this.beams.add(s.x1, s.y1, s.z1, s.x2, s.y2, s.z2, 0.16, this.col(s.side) === 0 ? 0x4a96ff : 0xff4a3a, k);
       }
     }
     this.shots.length = w;
@@ -896,7 +929,7 @@ export class GameView {
     if (c.respawn > 0) {
       v.group.visible = false;
       this.craftAlt[i] = FLY_ALT;
-      if (i === 0) this.audio?.engine('off', 0, false);
+      if (i === this.me) this.audio?.engine('off', 0, false);
       return;
     }
     const p = interp.get(craftKey(i), c.x, c.y, alpha, this.v2);
@@ -906,7 +939,7 @@ export class GameView {
     v.material.emissive.setRGB(fl * (0.7 + fl * 0.4), fl * fl * 0.8, fl * fl * 0.75);
     const d = interp.delta(craftKey(i), this.d2);
     const speed = Math.hypot(d.x, d.z) / toW(CRAFT.flySpeed);
-    const aimYaw = i === 0 ? this.playerAimYaw : null;
+    const aimYaw = i === this.me ? this.playerAimYaw : null;
     const yawWant = aimYaw ?? Math.atan2(-c.fy, c.fx);
     const yaw0 = this.craftYaw[i] ?? 0;
     const turn = angDiff(yaw0, yawWant);
@@ -920,7 +953,7 @@ export class GameView {
     const baseY = c.mode === 'fly' ? Math.max(gy, 0) : gy;
     const y = baseY + alt;
     this.craftPos[i] = [x, y + 0.2, z];
-    if (i === 0) this.audio?.engine(c.mode, Math.min(1, speed), c.carrying !== null);
+    if (i === this.me) this.audio?.engine(c.mode, Math.min(1, speed), c.carrying !== null);
     if (!this.inView(x, z, 4)) {
       v.group.visible = false;
       return;
@@ -945,7 +978,7 @@ export class GameView {
       const tailZ = z - sa * NOZZLE_BACK;
       const ty = y + bob;
       const len = moving ? 1.4 + Math.random() * 0.3 : 0.55 + Math.random() * 0.15;
-      const col = i === 0 ? 0x6fc8ff : 0xff8a6a;
+      const col = this.col(i as Side) === 0 ? 0x6fc8ff : 0xff8a6a;
       for (const off of [-NOZZLE_SIDE, NOZZLE_SIDE]) {
         const ox = -sa * off;
         const oz = ca * off;

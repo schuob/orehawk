@@ -1,6 +1,7 @@
 import { CRAFT, HQ_HP, ORDERS, ORDER_TYPES, TICK_RATE, TILE, UNITS, UNIT_TYPES, type UnitType, ordersFor } from '../../sim/config';
 import { type GameMap, Terrain } from '../../sim/map';
 import { pickupTarget, repairPaused, rigCount, type World } from '../../sim/sim';
+import type { Side } from '../../sim/types';
 import type { Music } from '../audio/music';
 import { bindVolume, volumeHtml } from './menus';
 
@@ -52,6 +53,11 @@ export class Hud {
   private pause: HTMLDivElement;
   private cache = new Map<string, string>();
   private syncVolume: () => void = () => {};
+  /** The side this screen's player controls; shown in blue. */
+  me: Side = 0;
+  /** Minimap turned 180 degrees to match a turned camera. */
+  flip = false;
+  private pauseBox: HTMLDivElement;
 
   constructor(
     parent: HTMLElement,
@@ -133,6 +139,7 @@ export class Hud {
 
     this.pause = el('div', 'pause hidden', this.root);
     const pb = el('div', 'glass box', this.pause);
+    this.pauseBox = pb;
     pb.innerHTML =
       '<b>PAUSED</b>Esc to resume &nbsp;·&nbsp; Q to quit to title<br>Left click (or J) fire, aim with mouse<br>M sound &nbsp;·&nbsp; N music &nbsp;·&nbsp; F low effects' + volumeHtml();
     this.syncVolume = bindVolume(pb, music);
@@ -141,6 +148,13 @@ export class Hud {
   /** Music mute or volume changed elsewhere (N, -/=). */
   syncMusic(): void {
     this.syncVolume();
+  }
+
+  /** Online: Esc opens a menu but the match keeps running. */
+  setOnlineMenu(): void {
+    this.pauseBox.innerHTML =
+      '<b>MENU</b>The match keeps running. Esc to close &nbsp;·&nbsp; Q to leave the match<br>Left click (or J) fire, aim with mouse<br>M sound &nbsp;·&nbsp; N music &nbsp;·&nbsp; F low effects' + volumeHtml();
+    this.syncVolume = bindVolume(this.pauseBox, this.music);
   }
 
   private set(key: string, value: string, apply: () => void): void {
@@ -155,8 +169,11 @@ export class Hud {
 
   update(world: World, ui: HudState): void {
     const { state } = world;
-    const me = state.crafts[0];
-    this.set('ore', String(state.ore[0]), () => (this.ore.textContent = state.ore[0].toLocaleString()));
+    const side = this.me;
+    const rival: Side = side === 0 ? 1 : 0;
+    const me = state.crafts[side];
+    const ore = state.ore[side];
+    this.set('ore', String(ore), () => (this.ore.textContent = ore.toLocaleString()));
     const pp = Math.max(0, me.power) / CRAFT.maxPower;
     const bars = Math.ceil(pp * 10);
     this.cells.forEach((c, i) => this.cls(c, 'cell' + i, i < bars ? (pp < 0.25 ? 'low' : 'on') : ''));
@@ -165,8 +182,8 @@ export class Hud {
       this.hull.textContent = hull + '%';
       this.hull.style.color = hull < 30 ? 'var(--bad)' : '';
     });
-    const mine = rigCount(state, 0);
-    const theirs = rigCount(state, 1);
+    const mine = rigCount(state, side);
+    const theirs = rigCount(state, rival);
     this.set('rigs', mine + '/' + theirs, () => {
       this.rigsLbl.textContent = 'Rigs ' + mine + '/6';
       this.rivalRigs.textContent = 'Rigs ' + theirs + '/6';
@@ -178,7 +195,7 @@ export class Hud {
       this.status.textContent = status;
       this.status.style.color = me.respawn > 0 ? 'var(--bad)' : paused ? 'var(--ore)' : '';
     });
-    const hq = state.structures.find((s) => s.kind === 'hq' && s.side === 1);
+    const hq = state.structures.find((s) => s.kind === 'hq' && s.side === rival);
     const hpPct = hq ? Math.max(0, hq.hp) / HQ_HP : 0;
     this.set('hq', hpPct.toFixed(3), () => (this.hqFill.style.width = (hpPct * 100).toFixed(1) + '%'));
     this.set('sound', String(ui.soundOn) + ui.musicOn, () => (this.sound.textContent = (ui.soundOn ? 'Sound on (M)' : 'Sound off (M)') + '  ·  ' + (ui.musicOn ? 'Music on (N)' : 'Music off (N)')));
@@ -187,8 +204,8 @@ export class Hud {
       this.toast.classList.toggle('hidden', !ui.toastOn);
     });
 
-    const queued = state.jobs.filter((j) => j.side === 0);
-    const waiting = state.units.filter((u) => u.side === 0 && u.state === 'waiting').length;
+    const queued = state.jobs.filter((j) => j.side === side);
+    const waiting = state.units.filter((u) => u.side === side && u.state === 'waiting').length;
     const info: string[] = [];
     if (queued.length) info.push('Building: ' + queued.map((j) => UNITS[j.type].name + ' ' + Math.ceil(j.ticksLeft / TICK_RATE) + 's').join(', '));
     const pick = pickupTarget(state, me);
@@ -201,7 +218,7 @@ export class Hud {
       this.buyHead.className = showCards ? 'lbl head' : 'head';
       this.cardsBox.classList.toggle('hidden', !showCards);
     });
-    if (showCards) UNIT_TYPES.forEach((t, i) => this.cls(this.cards[i]!.root, 'card' + i, state.ore[0] >= UNITS[t].cost ? 'card' : 'card poor'));
+    if (showCards) UNIT_TYPES.forEach((t, i) => this.cls(this.cards[i]!.root, 'card' + i, ore >= UNITS[t].cost ? 'card' : 'card poor'));
     const infoStr = info.join('<br>');
     this.set('buyInfo', infoStr, () => {
       this.buyInfo.innerHTML = infoStr;
@@ -222,7 +239,7 @@ export class Hud {
       this.carryTitle.textContent = 'Carrying ' + UNITS[carried.type].name + (carried.order ? '  ·  order: ' + ORDERS[carried.order].name + '  ·  E to drop' : '  ·  pick an order (1-4), then E to drop');
     });
     if (carried) {
-      ORDER_TYPES.forEach((o, i) => this.cls(this.chips[i]!.root, 'chip' + i, 'chip' + (carried.order === o ? ' sel' : '') + (state.ore[0] < ORDERS[o].cost ? ' poor' : '')));
+      ORDER_TYPES.forEach((o, i) => this.cls(this.chips[i]!.root, 'chip' + i, 'chip' + (carried.order === o ? ' sel' : '') + (ore < ORDERS[o].cost ? ' poor' : '')));
     }
     const wide = window.innerWidth > 1180;
     this.set('carryPos', String(wide) + showCards, () => {
@@ -240,18 +257,24 @@ export class Hud {
     if (!g) return;
     const { state, map } = world;
     const s = MM_W / (map.w * TILE);
+    const me = this.me;
     g.clearRect(0, 0, MM_W, MM_H);
+    g.save();
+    if (this.flip) {
+      g.translate(MM_W, MM_H);
+      g.rotate(Math.PI);
+    }
     g.drawImage(this.mmBg, 0, 0, MM_W, MM_H);
     for (const u of state.units) {
       if (u.state !== 'active') continue;
-      g.fillStyle = u.side === 0 ? '#3d8bff' : '#ff3b30';
+      g.fillStyle = u.side === me ? '#3d8bff' : '#ff3b30';
       g.fillRect(u.x * s - 1.5, u.y * s - 1.5, 3, 3);
     }
     for (const st of state.structures) {
       const x = st.x * s;
       const y = st.y * s;
       const r = st.kind === 'hq' ? 6 : 4.5;
-      const col = st.side === 0 ? '#3d8bff' : st.side === 1 ? '#ff3b30' : '#c8c4cf';
+      const col = st.side === me ? '#3d8bff' : st.side !== null ? '#ff3b30' : '#c8c4cf';
       g.globalCompositeOperation = 'lighter';
       g.globalAlpha = 0.55;
       g.drawImage(this.dot, x - r * 3, y - r * 3, r * 6, r * 6);
@@ -273,9 +296,9 @@ export class Hud {
       g.globalCompositeOperation = 'lighter';
       g.drawImage(this.dot, x - 9, y - 9, 18, 18);
       g.globalCompositeOperation = 'source-over';
-      g.fillStyle = c.side === 0 ? '#ffffff' : '#ffb0a8';
+      g.fillStyle = c.side === me ? '#ffffff' : '#ffb0a8';
       g.beginPath();
-      g.arc(x, y, c.side === 0 ? 3.2 : 2.4, 0, Math.PI * 2);
+      g.arc(x, y, c.side === me ? 3.2 : 2.4, 0, Math.PI * 2);
       g.fill();
     }
     const k = MM_W / map.w;
@@ -290,6 +313,7 @@ export class Hud {
     for (let i = 0; i < 4; i++) g.lineTo((v[i * 2] ?? 0) * k, (v[i * 2 + 1] ?? 0) * k);
     g.closePath();
     g.stroke();
+    g.restore();
     g.restore();
   }
 
