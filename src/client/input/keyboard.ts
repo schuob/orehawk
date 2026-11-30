@@ -1,6 +1,6 @@
 import { UNIT_TYPES, ordersFor } from '../../sim/config';
 import type { World } from '../../sim/sim';
-import { type Command, EMPTY_COMMAND } from '../../sim/types';
+import { type Command, EMPTY_COMMAND, type Side } from '../../sim/types';
 import type { Controller } from '../game/loop';
 
 const UP = ['KeyW', 'ArrowUp'];
@@ -18,6 +18,10 @@ export class KeyboardController implements Controller {
   /** Left mouse button is held over the game view. */
   mouseFire = false;
   aimSource: AimSource | null = null;
+  /** The side this player controls. */
+  side: Side = 0;
+  /** The view is turned 180 degrees, so screen directions are reversed in the world. */
+  flip = false;
 
   keyDown(code: string): void {
     this.held.add(code);
@@ -35,7 +39,7 @@ export class KeyboardController implements Controller {
   }
 
   number(i: number, world: World, buyOpen: boolean): void {
-    const craft = world.state.crafts[0];
+    const craft = world.state.crafts[this.side];
     if (craft.carrying !== null) {
       // Keys follow the carried unit's own order menu.
       const carried = world.state.units.find((u) => u.id === craft.carrying);
@@ -53,10 +57,11 @@ export class KeyboardController implements Controller {
   }
 
   next(world: World): Command {
+    const f = this.flip ? -1 : 1;
     const cmd: Command = {
       ...this.latched,
-      mx: (this.down(RIGHT) ? 1 : 0) - (this.down(LEFT) ? 1 : 0),
-      my: (this.down(DOWN) ? 1 : 0) - (this.down(UP) ? 1 : 0),
+      mx: f * ((this.down(RIGHT) ? 1 : 0) - (this.down(LEFT) ? 1 : 0)),
+      my: f * ((this.down(DOWN) ? 1 : 0) - (this.down(UP) ? 1 : 0)),
       fire: this.held.has('KeyJ') || this.mouseFire,
     };
     if (this.mouseFire) {
