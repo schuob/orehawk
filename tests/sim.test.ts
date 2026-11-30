@@ -154,6 +154,74 @@ describe('anti-air', () => {
   });
 });
 
+describe('repair under fire', () => {
+  /** Red craft parked over its own HQ, damaged. */
+  function parked(): World {
+    const world = createWorld(1);
+    const red = world.state.crafts[1];
+    const hq = hqOf(world.state, 1);
+    red.x = hq.x;
+    red.y = hq.y;
+    red.hp = 200;
+    red.lastHp = 200;
+    return world;
+  }
+
+  function addFlak(world: World, x: number, y: number): void {
+    world.state.units.push({
+      id: world.state.nextId++, side: 0, type: 'flak', x, y, hp: UNITS.flak.hp, power: 3000,
+      state: 'active', order: 'hold', homeX: x, homeY: y, wpX: x, wpY: y, cooldown: 0,
+    });
+  }
+
+  it('does not repair a craft over its own HQ while it keeps getting hit', () => {
+    const world = parked();
+    const red = world.state.crafts[1];
+    let low = red.hp;
+    for (let t = 1; t <= 200; t++) {
+      if (t % 10 === 1) red.hp -= 1;
+      step(world, idle());
+      assert.ok(red.hp <= low, 'hp must not rise while hits keep landing (tick ' + t + ')');
+      low = Math.min(low, red.hp);
+    }
+    assert.equal(red.hp, 200 - 20);
+  });
+
+  it('repairs again after the delay without damage', () => {
+    const world = parked();
+    const red = world.state.crafts[1];
+    red.hp -= 10;
+    step(world, idle());
+    const hit = red.hp;
+    run(world, CRAFT.repairDelay - 2);
+    assert.equal(red.hp, hit, 'still paused just before the delay ends');
+    run(world, 3);
+    assert.ok(red.hp > hit, 'repairing once the delay has passed');
+    run(world, 40);
+    assert.ok(red.hp >= Math.min(CRAFT.hp, hit + 40 * CRAFT.repair));
+  });
+
+  it('lets flak down a craft parked over its own HQ', () => {
+    const timeToDown = (flak: number): number => {
+      const world = parked();
+      const red = world.state.crafts[1];
+      red.hp = CRAFT.hp;
+      red.lastHp = CRAFT.hp;
+      for (let k = 0; k < flak; k++) addFlak(world, red.x - 3 * TILE, red.y + (k * 2 - 1) * TILE);
+      for (let t = 1; t <= 1200; t++) {
+        red.power = CRAFT.maxPower;
+        step(world, idle());
+        if (world.state.events.some((e) => e.kind === 'craftDown' && e.side === 1)) return t;
+      }
+      return -1;
+    };
+    const one = timeToDown(1);
+    const two = timeToDown(2);
+    assert.ok(one > 0 && one <= 300, 'one flak downs it within 15 s, took ' + one);
+    assert.ok(two > 0 && two <= 160, 'two flak down it within 8 s, took ' + two);
+  });
+});
+
 describe('determinism', () => {
   function simulate(seed: number): string {
     const world = createWorld(seed);

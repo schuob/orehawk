@@ -52,6 +52,8 @@ export const CRAFT = {
   drainWalk: 1,
   recharge: 40,
   repair: 3,
+  /** Repair at its own base pauses until the craft has gone this many ticks without damage (2 s). */
+  repairDelay: 40,
   serviceRadius: 1500,
   pickupRadius: 1200,
   respawnTicks: 100,

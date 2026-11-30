@@ -1,6 +1,6 @@
 import { CRAFT, HQ_HP, ORDERS, ORDER_TYPES, TICK_RATE, TILE, UNITS, UNIT_TYPES, type UnitType } from '../../sim/config';
 import { type GameMap, Terrain } from '../../sim/map';
-import { rigCount, type World } from '../../sim/sim';
+import { repairPaused, rigCount, type World } from '../../sim/sim';
 import type { Music } from '../audio/music';
 import { bindVolume, volumeHtml } from './menus';
 
@@ -80,6 +80,7 @@ export class Hud {
     el('div', 'lbl', g4, 'Status');
     this.status = el('div', 'val', g4, 'Flying');
     this.status.style.minWidth = '96px';
+    this.status.style.whiteSpace = 'nowrap';
 
     const tr = el('div', 'glass top-right', this.root);
     const row = el('div', 'row', tr);
@@ -169,10 +170,11 @@ export class Hud {
       this.rivalRigs.textContent = 'Rigs ' + theirs + '/6';
     });
     this.hexes.forEach((h, i) => this.cls(h, 'hex' + i, i < mine ? 'b' : i >= 6 - theirs ? 'r' : ''));
-    const status = me.respawn > 0 ? 'Rebuilding ' + Math.ceil(me.respawn / TICK_RATE) + 's' : me.mode === 'fly' ? (me.carrying !== null ? 'Hauling' : 'Flying') : 'Walker';
+    const paused = repairPaused(state, me);
+    const status = me.respawn > 0 ? 'Rebuilding ' + Math.ceil(me.respawn / TICK_RATE) + 's' : paused ? 'Repair paused' : me.mode === 'fly' ? (me.carrying !== null ? 'Hauling' : 'Flying') : 'Walker';
     this.set('status', status, () => {
       this.status.textContent = status;
-      this.status.style.color = me.respawn > 0 ? 'var(--bad)' : '';
+      this.status.style.color = me.respawn > 0 ? 'var(--bad)' : paused ? 'var(--ore)' : '';
     });
     const hq = state.structures.find((s) => s.kind === 'hq' && s.side === 1);
     const hpPct = hq ? Math.max(0, hq.hp) / HQ_HP : 0;

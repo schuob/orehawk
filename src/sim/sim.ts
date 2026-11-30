@@ -42,6 +42,8 @@ function newCraft(side: Side, x: number, y: number): Craft {
     carrying: null,
     respawn: 0,
     cooldown: 0,
+    repairWait: 0,
+    lastHp: CRAFT.hp,
   };
 }
 
@@ -303,6 +305,8 @@ function updateCraft(world: World, craft: Craft): void {
       craft.x = hq.x;
       craft.y = hq.y;
       craft.hp = CRAFT.hp;
+      craft.lastHp = CRAFT.hp;
+      craft.repairWait = 0;
       craft.power = Math.trunc(CRAFT.maxPower / 2);
       craft.cooldown = 0;
       craft.vx = 0;
@@ -310,13 +314,16 @@ function updateCraft(world: World, craft: Craft): void {
     }
     return;
   }
+  // Any damage since the last update (shots, bullets, lava) restarts the repair delay.
+  if (craft.hp < craft.lastHp) craft.repairWait = CRAFT.repairDelay;
+  else if (craft.repairWait > 0) craft.repairWait--;
   const drain = craft.carrying !== null ? CRAFT.drainHaul : craft.mode === 'fly' ? CRAFT.drainFly : CRAFT.drainWalk;
   craft.power -= drain;
   if (craft.mode === 'walker' && terrainAt(map, craft.x, craft.y) === Terrain.Lava) craft.hp -= LAVA_DAMAGE;
   const base = craft.mode === 'fly' ? structureUnder(state, craft.x, craft.y, craft.side) : null;
   if (base) {
     craft.power = Math.min(CRAFT.maxPower, craft.power + CRAFT.recharge);
-    craft.hp = Math.min(CRAFT.hp, craft.hp + CRAFT.repair);
+    if (craft.repairWait === 0) craft.hp = Math.min(CRAFT.hp, craft.hp + CRAFT.repair);
     if (craft.carrying !== null) {
       const u = state.units.find((v) => v.id === craft.carrying);
       if (u) {
@@ -334,6 +341,12 @@ function updateCraft(world: World, craft: Craft): void {
     carried.x = craft.x;
     carried.y = craft.y;
   }
+  craft.lastHp = craft.hp;
+}
+
+/** The craft is over its own HQ or rig but not repairing because it was hit recently. */
+export function repairPaused(state: GameState, craft: Craft): boolean {
+  return craft.respawn === 0 && craft.repairWait > 0 && craft.mode === 'fly' && craft.hp < CRAFT.hp && structureUnder(state, craft.x, craft.y, craft.side) !== null;
 }
 
 function updateJobs(state: GameState): void {

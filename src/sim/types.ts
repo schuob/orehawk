@@ -18,6 +18,10 @@ export interface Craft {
   carrying: number | null;
   respawn: number;
   cooldown: number;
+  /** Ticks until repair at its own HQ or rig resumes after taking damage (0 = repair allowed). */
+  repairWait: number;
+  /** Hull at the end of the craft's last update, to detect damage taken since. */
+  lastHp: number;
 }
 
 export type UnitState = 'waiting' | 'carried' | 'active';
