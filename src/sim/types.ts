@@ -9,12 +9,19 @@ export interface Craft {
   y: number;
   fx: number;
   fy: number;
+  /** Distance moved on the last tick, in world units. Used to lead air-to-air shots. */
+  vx: number;
+  vy: number;
   mode: CraftMode;
   hp: number;
   power: number;
   carrying: number | null;
   respawn: number;
   cooldown: number;
+  /** Ticks until repair at its own HQ or rig resumes after taking damage (0 = repair allowed). */
+  repairWait: number;
+  /** Hull at the end of the craft's last update, to detect damage taken since. */
+  lastHp: number;
 }
 
 export type UnitState = 'waiting' | 'carried' | 'active';
@@ -34,6 +41,8 @@ export interface Unit {
   wpX: number;
   wpY: number;
   cooldown: number;
+  /** Defend order: id of the structure this unit guards (picked when it starts defending). */
+  guard?: number;
 }
 
 export interface Structure {
@@ -101,6 +110,13 @@ export interface Command {
   pickupDrop: boolean;
   buy: UnitType | null;
   order: OrderType | null;
+  /**
+   * Optional aim vector in world units, relative to the craft (e.g. toward the
+   * mouse cursor). When set and non-zero, shots fly along it instead of the
+   * craft's facing.
+   */
+  aimX?: number;
+  aimY?: number;
 }
 
 export const EMPTY_COMMAND: Command = {

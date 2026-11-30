@@ -39,7 +39,7 @@ if (args.has('--serve')) {
   const ctx = await esbuild.context(options);
   await ctx.watch();
   const { port } = await ctx.serve({ servedir: 'dist', port: 5173 });
-  console.log('Rotorhaul dev server: http://localhost:' + port + '/');
+  console.log('Orehawk dev server: http://localhost:' + port + '/');
 } else {
   await esbuild.build(options);
 }

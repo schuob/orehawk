@@ -1,7 +1,10 @@
 import {
+  BULLET_HIT_UNIT,
   CAPTURE_CREWS,
   CHASE_RADIUS,
   CRAFT,
+  DEFEND_LEASH,
+  DEFEND_RADIUS,
   HQ_HP,
   INCOME_PERIOD,
   INCOME_PER_STRUCTURE,
@@ -12,11 +15,12 @@ import {
   TILE,
   UNIT_MAX_POWER,
   UNITS,
+  orderAllowed,
   type OrderType,
   type UnitType,
 } from './config';
 import { type GameMap, Terrain, buildMap, groundPassable, terrainAt, tileCenter } from './map';
-import { FlowFields } from './path';
+import { FlowFields, UNREACHABLE } from './path';
 import { nextRng } from './rng';
 import type { Command, Craft, GameState, Side, Structure, Unit } from './types';
 
@@ -33,12 +37,16 @@ function newCraft(side: Side, x: number, y: number): Craft {
     y,
     fx: side === 0 ? 1 : -1,
     fy: 0,
+    vx: 0,
+    vy: 0,
     mode: 'fly',
     hp: CRAFT.hp,
     power: CRAFT.maxPower,
     carrying: null,
     respawn: 0,
     cooldown: 0,
+    repairWait: 0,
+    lastHp: CRAFT.hp,
   };
 }
 
@@ -89,6 +97,27 @@ function clampWorld(map: GameMap, v: number, isX: boolean): number {
   return v < 0 ? 0 : v > max ? max : v;
 }
 
+/**
+ * The unit this craft grabs if it presses pick up now: the nearest of its side's
+ * units not already carried, within CRAFT.pickupRadius; ties go to the lowest id.
+ * Null when there is none, or the craft can't pick up (down, walking or already
+ * carrying). The renderer uses this too, so its highlight always matches.
+ */
+export function pickupTarget(state: GameState, craft: Craft): Unit | null {
+  if (craft.respawn > 0 || craft.mode !== 'fly' || craft.carrying !== null) return null;
+  let best: Unit | null = null;
+  let bestD = CRAFT.pickupRadius * CRAFT.pickupRadius;
+  for (const u of state.units) {
+    if (u.side !== craft.side || u.state === 'carried') continue;
+    const d = dist2(u.x, u.y, craft.x, craft.y);
+    if (d < bestD || (d === bestD && (best === null || u.id < best.id))) {
+      best = u;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
 export function hqOf(state: GameState, side: Side): Structure {
   const hq = state.structures.find((s) => s.kind === 'hq' && s.side === side);
   if (!hq) throw new Error('missing HQ');
@@ -129,7 +158,8 @@ function applyCommand(world: World, craft: Craft, cmd: Command): void {
   const carried = craft.carrying === null ? undefined : state.units.find((u) => u.id === craft.carrying);
 
   if (cmd.order && carried) {
-    if (spend(state, side, ORDERS[cmd.order].cost)) carried.order = cmd.order;
+    // A unit only takes orders it can carry out (Claim is drone crews only).
+    if (orderAllowed(carried.type, cmd.order) && spend(state, side, ORDERS[cmd.order].cost)) carried.order = cmd.order;
   }
 
   if (cmd.toggleMode && !carried) {
@@ -154,21 +184,13 @@ function applyCommand(world: World, craft: Craft, cmd: Command): void {
           carried.homeY = craft.y;
           carried.wpX = craft.x;
           carried.wpY = craft.y;
+          // A defender picks its post afresh from the new drop point.
+          delete carried.guard;
           craft.carrying = null;
         }
       }
     } else {
-      const r2 = CRAFT.pickupRadius * CRAFT.pickupRadius;
-      let best: Unit | null = null;
-      let bestD = r2;
-      for (const u of state.units) {
-        if (u.side !== side || u.state === 'carried') continue;
-        const d = dist2(u.x, u.y, craft.x, craft.y);
-        if (d <= bestD) {
-          best = u;
-          bestD = d;
-        }
-      }
+      const best = pickupTarget(state, craft);
       if (best) {
         best.state = 'carried';
         craft.carrying = best.id;
@@ -178,6 +200,8 @@ function applyCommand(world: World, craft: Craft, cmd: Command): void {
 
   const mx = Math.sign(cmd.mx);
   const my = Math.sign(cmd.my);
+  const ox = craft.x;
+  const oy = craft.y;
   if (mx !== 0 || my !== 0) {
     craft.fx = mx;
     craft.fy = my;
@@ -195,21 +219,87 @@ function applyCommand(world: World, craft: Craft, cmd: Command): void {
     }
   }
 
+  craft.vx = craft.x - ox;
+  craft.vy = craft.y - oy;
+
   if (craft.cooldown > 0) craft.cooldown--;
   if (cmd.fire && craft.cooldown === 0 && !carried) {
     craft.cooldown = CRAFT.fireCooldown;
-    const diag = craft.fx !== 0 && craft.fy !== 0;
-    const sp = diag ? Math.trunc((CRAFT.bulletSpeed * 707) / 1000) : CRAFT.bulletSpeed;
+    let dx: number;
+    let dy: number;
+    const aim = aimVector(cmd);
+    if (aim) {
+      [dx, dy] = aimedVelocity(state, craft, aim[0], aim[1]);
+    } else {
+      const diag = craft.fx !== 0 && craft.fy !== 0;
+      const sp = diag ? Math.trunc((CRAFT.bulletSpeed * 707) / 1000) : CRAFT.bulletSpeed;
+      dx = craft.fx * sp;
+      dy = craft.fy * sp;
+    }
     state.bullets.push({
       side,
       x: craft.x,
       y: craft.y,
-      dx: craft.fx * sp,
-      dy: craft.fy * sp,
+      dx,
+      dy,
       damage: craft.mode === 'fly' ? CRAFT.flyDamage : CRAFT.walkDamage,
       ttl: CRAFT.bulletTtl,
     });
   }
+}
+
+const AIM_LIMIT = 1_000_000;
+
+function isqrt(v: number): number {
+  return Math.trunc(Math.sqrt(v));
+}
+
+/** The command's aim vector as clamped integers, or null when it has none. */
+function aimVector(cmd: Command): [number, number] | null {
+  const clamp = (v: number | undefined): number => {
+    if (v === undefined || !Number.isFinite(v)) return 0;
+    const t = Math.trunc(v);
+    return t > AIM_LIMIT ? AIM_LIMIT : t < -AIM_LIMIT ? -AIM_LIMIT : t;
+  };
+  const ax = clamp(cmd.aimX);
+  const ay = clamp(cmd.aimY);
+  return ax === 0 && ay === 0 ? null : [ax, ay];
+}
+
+/**
+ * Bullet velocity along an aim vector. A flying craft aiming within about 20
+ * degrees of a flying enemy craft in bullet range snaps to it, leading the
+ * target by its last movement.
+ */
+function aimedVelocity(state: GameState, craft: Craft, ax: number, ay: number): [number, number] {
+  const sp = CRAFT.bulletSpeed;
+  let tx = ax;
+  let ty = ay;
+  const enemy = state.crafts[craft.side === 0 ? 1 : 0];
+  if (craft.mode === 'fly' && enemy.respawn === 0 && enemy.mode === 'fly') {
+    const ex = enemy.x - craft.x;
+    const ey = enemy.y - craft.y;
+    const ed = isqrt(ex * ex + ey * ey);
+    const al = isqrt(ax * ax + ay * ay);
+    if (ed > 0 && al > 0 && ed <= sp * CRAFT.bulletTtl + CRAFT.hitRadius) {
+      const nx = Math.trunc((ax * 1024) / al);
+      const ny = Math.trunc((ay * 1024) / al);
+      if ((nx * ex + ny * ey) * 1000 >= CRAFT.assistCos * 1024 * ed) {
+        let px = ex;
+        let py = ey;
+        for (let i = 0; i < 2; i++) {
+          const t = Math.trunc(isqrt(px * px + py * py) / sp);
+          px = ex + enemy.vx * t;
+          py = ey + enemy.vy * t;
+        }
+        tx = px;
+        ty = py;
+      }
+    }
+  }
+  const len = isqrt(tx * tx + ty * ty);
+  if (len === 0) return [craft.fx * sp, craft.fy * sp];
+  return [Math.trunc((tx * sp) / len), Math.trunc((ty * sp) / len)];
 }
 
 function killCraft(state: GameState, craft: Craft): void {
@@ -232,18 +322,25 @@ function updateCraft(world: World, craft: Craft): void {
       craft.x = hq.x;
       craft.y = hq.y;
       craft.hp = CRAFT.hp;
+      craft.lastHp = CRAFT.hp;
+      craft.repairWait = 0;
       craft.power = Math.trunc(CRAFT.maxPower / 2);
       craft.cooldown = 0;
+      craft.vx = 0;
+      craft.vy = 0;
     }
     return;
   }
+  // Any damage since the last update (shots, bullets, lava) restarts the repair delay.
+  if (craft.hp < craft.lastHp) craft.repairWait = CRAFT.repairDelay;
+  else if (craft.repairWait > 0) craft.repairWait--;
   const drain = craft.carrying !== null ? CRAFT.drainHaul : craft.mode === 'fly' ? CRAFT.drainFly : CRAFT.drainWalk;
   craft.power -= drain;
   if (craft.mode === 'walker' && terrainAt(map, craft.x, craft.y) === Terrain.Lava) craft.hp -= LAVA_DAMAGE;
   const base = craft.mode === 'fly' ? structureUnder(state, craft.x, craft.y, craft.side) : null;
   if (base) {
     craft.power = Math.min(CRAFT.maxPower, craft.power + CRAFT.recharge);
-    craft.hp = Math.min(CRAFT.hp, craft.hp + CRAFT.repair);
+    if (craft.repairWait === 0) craft.hp = Math.min(CRAFT.hp, craft.hp + CRAFT.repair);
     if (craft.carrying !== null) {
       const u = state.units.find((v) => v.id === craft.carrying);
       if (u) {
@@ -261,6 +358,12 @@ function updateCraft(world: World, craft: Craft): void {
     carried.x = craft.x;
     carried.y = craft.y;
   }
+  craft.lastHp = craft.hp;
+}
+
+/** The craft is over its own HQ or rig but not repairing because it was hit recently. */
+export function repairPaused(state: GameState, craft: Craft): boolean {
+  return craft.respawn === 0 && craft.repairWait > 0 && craft.mode === 'fly' && craft.hp < CRAFT.hp && structureUnder(state, craft.x, craft.y, craft.side) !== null;
 }
 
 function updateJobs(state: GameState): void {
@@ -314,6 +417,20 @@ function nearestRigTarget(state: GameState, u: Unit): Structure | null {
   return best;
 }
 
+/**
+ * A patrol waypoint is only worth walking to if the lava-free route there is not much
+ * longer than the straight line (no 40-tile detours round a lava channel to reach a spot
+ * just across it).
+ */
+function patrolReachable(world: World, u: Unit, wx: number, wy: number): boolean {
+  const f = world.flow.field(Math.floor(wx / TILE), Math.floor(wy / TILE), true);
+  const c = world.flow.cost(f, u.x, u.y);
+  if (c === UNREACHABLE) return false;
+  const ax = Math.abs(Math.floor(wx / TILE) - Math.floor(u.x / TILE));
+  const ay = Math.abs(Math.floor(wy / TILE) - Math.floor(u.y / TILE));
+  return c <= 2 * (10 * Math.max(ax, ay) + 4 * Math.min(ax, ay)) + 20;
+}
+
 function moveUnitToward(world: World, u: Unit, tx: number, ty: number): boolean {
   if (u.power <= 0) return false;
   const { flow, map } = world;
@@ -324,8 +441,14 @@ function moveUnitToward(world: World, u: Unit, tx: number, ty: number): boolean 
   let gx = tx;
   let gy = ty;
   if (utx !== ttx || uty !== tty) {
-    const field = flow.field(ttx, tty);
-    const step = flow.nextStep(field, u.x, u.y);
+    // Prefer a route that keeps off lava; cross it only when there is no other way.
+    let safe = true;
+    let field = flow.field(ttx, tty, true);
+    if (flow.cost(field, u.x, u.y) === UNREACHABLE) {
+      safe = false;
+      field = flow.field(ttx, tty, false);
+    }
+    const step = flow.nextStep(field, u.x, u.y, safe);
     if (!step) return false;
     [gx, gy] = step;
   }
@@ -334,14 +457,21 @@ function moveUnitToward(world: World, u: Unit, tx: number, ty: number): boolean 
   const d = Math.trunc(Math.sqrt(dx * dx + dy * dy));
   const speed = UNITS[u.type].speed;
   if (d <= speed) {
-    u.x = gx;
-    u.y = gy;
+    if (groundPassable(terrainAt(map, gx, gy))) {
+      u.x = gx;
+      u.y = gy;
+    }
   } else {
-    const nx = u.x + Math.trunc((dx * speed) / d);
-    const ny = u.y + Math.trunc((dy * speed) / d);
-    if (groundPassable(terrainAt(map, nx, ny))) {
-      u.x = nx;
-      u.y = ny;
+    const sx = Math.trunc((dx * speed) / d);
+    const sy = Math.trunc((dy * speed) / d);
+    // Slide along a wall rather than stop dead when the straight step clips a blocked corner.
+    if (groundPassable(terrainAt(map, u.x + sx, u.y + sy))) {
+      u.x += sx;
+      u.y += sy;
+    } else if (sx !== 0 && groundPassable(terrainAt(map, u.x + Math.sign(sx) * speed, u.y))) {
+      u.x += Math.sign(sx) * Math.min(speed, Math.abs(dx));
+    } else if (sy !== 0 && groundPassable(terrainAt(map, u.x, u.y + Math.sign(sy) * speed))) {
+      u.y += Math.sign(sy) * Math.min(speed, Math.abs(dy));
     }
   }
   if (world.state.tick % 2 === 0) u.power--;
@@ -439,7 +569,7 @@ function updateUnit(world: World, u: Unit): void {
         for (let tries = 0; tries < 4; tries++) {
           const wx = clampWorld(map, u.homeX + rand(state, 2 * PATROL_RADIUS) - PATROL_RADIUS, true);
           const wy = clampWorld(map, u.homeY + rand(state, 2 * PATROL_RADIUS) - PATROL_RADIUS, false);
-          if (terrainAt(map, wx, wy) === Terrain.Ground) {
+          if (terrainAt(map, wx, wy) === Terrain.Ground && patrolReachable(world, u, wx, wy)) {
             u.wpX = wx;
             u.wpY = wy;
             break;
@@ -467,10 +597,8 @@ function updateUnit(world: World, u: Unit): void {
         } else {
           moveUnitToward(world, u, rig.x, rig.y);
         }
-      } else {
-        if (engaged) break;
-        if (rig && dist2(rig.x, rig.y, u.x, u.y) > 1500 * 1500) moveUnitToward(world, u, rig.x, rig.y);
       }
+      // Other unit types never get Claim (orderAllowed); if one ever did, it holds.
       break;
     }
     case 'assault': {
@@ -479,11 +607,75 @@ function updateUnit(world: World, u: Unit): void {
       moveUnitToward(world, u, hq.x, hq.y);
       break;
     }
+    case 'defend': {
+      const post = guardPost(state, u);
+      const near = (t: Target | null): boolean => {
+        if (!t) return false;
+        const [ex, ey] = targetPos(t);
+        return dist2(ex, ey, post.x, post.y) <= DEFEND_RADIUS * DEFEND_RADIUS;
+      };
+      // Stand and fight only over the post; away from it, shoot what's in range on the way back.
+      if (engaged && near(findTarget(state, u, spec.range))) break;
+      // Go after an enemy that comes within the guard radius of the post, then come back.
+      const reach = DEFEND_RADIUS + DEFEND_LEASH;
+      const intruder = findTarget(state, u, reach);
+      if (intruder && near(intruder)) {
+        const [ex, ey] = targetPos(intruder);
+        moveUnitToward(world, u, ex, ey);
+        break;
+      }
+      if (dist2(post.x, post.y, u.x, u.y) > DEFEND_LEASH * DEFEND_LEASH) moveUnitToward(world, u, post.x, post.y);
+      break;
+    }
   }
 }
 
+/**
+ * The structure a defending unit guards: the rig its side owns nearest to where it was
+ * dropped, or its HQ when the side owns no rig. If the rig is lost, it re-picks the nearest
+ * owned rig from where it stands (or the HQ).
+ */
+function guardPost(state: GameState, u: Unit): Structure {
+  const cur = u.guard === undefined ? undefined : state.structures.find((s) => s.id === u.guard);
+  if (cur && cur.side === u.side) return cur;
+  const fromX = u.guard === undefined ? u.homeX : u.x;
+  const fromY = u.guard === undefined ? u.homeY : u.y;
+  let best: Structure | null = null;
+  let bestD = Infinity;
+  for (const s of state.structures) {
+    if (s.kind !== 'rig' || s.side !== u.side) continue;
+    const d = dist2(s.x, s.y, fromX, fromY);
+    if (d < bestD || (d === bestD && best !== null && s.id < best.id)) {
+      bestD = d;
+      best = s;
+    }
+  }
+  const post = best ?? hqOf(state, u.side);
+  u.guard = post.id;
+  return post;
+}
+
+/**
+ * True when the craft lies within r of the bullet's path over its next step
+ * (from where it is now to where it will be next tick). Integer-only: the
+ * early-out keeps every product well inside exact double range.
+ */
+function craftOnPath(b: { x: number; y: number; dx: number; dy: number }, craft: Craft, r: number): boolean {
+  const len2 = b.dx * b.dx + b.dy * b.dy;
+  const rx = craft.x - b.x;
+  const ry = craft.y - b.y;
+  const reach = r + Math.abs(b.dx) + Math.abs(b.dy);
+  if (Math.abs(rx) > reach || Math.abs(ry) > reach) return false;
+  const dot = rx * b.dx + ry * b.dy;
+  if (len2 === 0 || dot <= 0) return rx * rx + ry * ry <= r * r;
+  if (dot >= len2) return dist2(craft.x, craft.y, b.x + b.dx, b.y + b.dy) <= r * r;
+  // Squared distance from the craft to the path, times len2.
+  return (rx * rx + ry * ry) * len2 - dot * dot <= r * r * len2;
+}
+
 function updateBullets(state: GameState): void {
-  const hitR2 = 700 * 700;
+  const hitR2 = BULLET_HIT_UNIT * BULLET_HIT_UNIT;
+  const craftR2 = CRAFT.hitRadius * CRAFT.hitRadius;
   const keep = [];
   for (const b of state.bullets) {
     b.x += b.dx;
@@ -491,27 +683,34 @@ function updateBullets(state: GameState): void {
     b.ttl--;
     let hit = false;
     const enemy = state.crafts[b.side === 0 ? 1 : 0];
-    if (enemy.respawn === 0 && dist2(enemy.x, enemy.y, b.x, b.y) <= hitR2) {
+    if (enemy.respawn === 0 && dist2(enemy.x, enemy.y, b.x, b.y) <= craftR2) {
       enemy.hp -= b.damage;
       hit = true;
     }
+    let unitHit: Unit | null = null;
     if (!hit) {
       for (const u of state.units) {
         if (u.side === b.side || u.state !== 'active') continue;
         if (dist2(u.x, u.y, b.x, b.y) <= hitR2) {
-          u.hp -= b.damage;
-          hit = true;
+          unitHit = u;
           break;
         }
       }
     }
-    if (!hit) {
-      const hq = hqOf(state, b.side === 0 ? 1 : 0);
-      if (dist2(hq.x, hq.y, b.x, b.y) <= 1000 * 1000) {
-        hq.hp -= b.damage;
-        state.events.push({ kind: 'hqHit', side: hq.side ?? 0 });
-        hit = true;
-      }
+    const hq = hqOf(state, b.side === 0 ? 1 : 0);
+    const hqHit = !hit && !unitHit && dist2(hq.x, hq.y, b.x, b.y) <= 1000 * 1000;
+    // A unit or the HQ is in the way, but the enemy craft sits on the bullet's
+    // path just beyond (say, hovering over its HQ): the craft takes the hit.
+    if ((unitHit || hqHit) && enemy.respawn === 0 && craftOnPath(b, enemy, CRAFT.hitRadius)) {
+      enemy.hp -= b.damage;
+      hit = true;
+    } else if (unitHit) {
+      unitHit.hp -= b.damage;
+      hit = true;
+    } else if (hqHit) {
+      hq.hp -= b.damage;
+      state.events.push({ kind: 'hqHit', side: hq.side ?? 0 });
+      hit = true;
     }
     if (!hit && b.ttl > 0) keep.push(b);
   }
