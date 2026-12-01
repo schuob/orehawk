@@ -1,4 +1,5 @@
-import { type EngineMode, JetEngine } from './jet-engine';
+import { HoverEngine } from './engine-hover';
+import type { EngineMode, EngineSound } from './engine-kit';
 import { Music } from './music';
 import { type WeaponKind, WeaponSfx } from './weapons';
 
@@ -18,7 +19,7 @@ export class Sfx {
   private musicBus: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   readonly music = new Music();
-  private jet: JetEngine | null = null;
+  private jet: EngineSound | null = null;
   private weapons: WeaponSfx | null = null;
   private last = new Map<string, number>();
   private on = false;
@@ -169,14 +170,15 @@ export class Sfx {
     else this.tone(ctx, 'square', 200, 150, 0.08, 0.15);
   }
 
-  /** Player jet engine, called every frame: smooth air rush, turbine whine and rumble. */
+  /** Player jet engine, called every frame: a smooth sci-fi hover hum that glides up with speed. */
   engine(mode: EngineMode, speed: number, hauling: boolean): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     if (!this.jet) {
       if (mode === 'off') return;
-      this.jet = new JetEngine(ctx, this.master);
+      this.jet = new HoverEngine(ctx, this.master);
     }
     this.jet.set(mode, speed, hauling, this.on);
   }
+
 }

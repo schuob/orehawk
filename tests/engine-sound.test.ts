@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type EngineMode, engineTargets } from '../src/client/audio/jet-engine';
+import { hoverTargets } from '../src/client/audio/engine-hover';
+import { type EngineMode, Follower } from '../src/client/audio/engine-kit';
 
-describe('jet engine sound targets', () => {
+const total = (g: Record<string, number>) => Object.values(g).reduce((a, b) => a + b, 0);
+
+describe('jet engine (sci-fi hover) targets', () => {
   const modes: EngineMode[] = ['fly', 'walker', 'off'];
 
   it('stays finite and non-negative for any input, including junk', () => {
@@ -11,29 +14,43 @@ describe('jet engine sound targets', () => {
       for (const s of odd)
         for (const th of odd)
           for (const h of [false, true]) {
-            for (const [k, v] of Object.entries(engineTargets(m, s, th, h))) {
-              assert.ok(Number.isFinite(v) && v >= 0, `${k}=${v} for ${m} s=${s} th=${th}`);
+            const k = hoverTargets(m, s, th, h);
+            assert.ok(Number.isFinite(k.pitch) && k.pitch > 0, `pitch=${k.pitch} for ${m} s=${s} th=${th}`);
+            for (const [n, x] of [...Object.entries(k.gains), ...Object.entries(k.hz)]) {
+              assert.ok(Number.isFinite(x) && x >= 0, `${n}=${x} for ${m} s=${s} th=${th}`);
             }
           }
   });
 
-  it('rises smoothly with speed in flight: pitch, brightness and volume all go up', () => {
-    let prev = engineTargets('fly', 0, 0, false);
-    for (let s = 0.1; s <= 1.0001; s += 0.1) {
-      const k = engineTargets('fly', s, 0, false);
-      assert.ok(k.whineHz > prev.whineHz && k.rushHz > prev.rushHz && k.rushGain > prev.rushGain);
-      assert.ok(k.whineHz - prev.whineHz < 60, 'no pitch jumps');
+  it('rises smoothly with speed in flight: pitch goes up in small steps and it never gets quieter', () => {
+    let prev = hoverTargets('fly', 0, 0, false);
+    for (let s = 0.05; s <= 1.0001; s += 0.05) {
+      const k = hoverTargets('fly', s, 0, false);
+      assert.ok(k.pitch > prev.pitch, `pitch rises at s=${s.toFixed(2)}`);
+      assert.ok(k.pitch / prev.pitch < 1.08, `no pitch jumps at s=${s.toFixed(2)}`);
+      assert.ok(total(k.gains) >= total(prev.gains) - 1e-12, 'never quieter as it speeds up');
       prev = k;
     }
   });
 
-  it('is silent when off and quieter on the ground than in flight', () => {
-    const off = engineTargets('off', 1, 1, true);
-    assert.equal(off.whineGain + off.rushGain + off.rumbleGain, 0);
-    const g = (m: EngineMode) => {
-      const k = engineTargets(m, 0, 0, false);
-      return k.whineGain + k.rushGain + k.rumbleGain;
-    };
-    assert.ok(g('walker') < g('fly'));
+  it('is silent when off and settles quieter on the ground than in flight', () => {
+    for (const s of [0, 0.5, 1]) assert.equal(total(hoverTargets('off', s, 1, true).gains), 0);
+    assert.ok(total(hoverTargets('walker', 0, 0, false).gains) < total(hoverTargets('fly', 0, 0, false).gains));
+  });
+
+  it('thrust follower stays in range and reports thrust only while speeding up', () => {
+    const f = new Follower();
+    let peak = 0;
+    for (let i = 0; i <= 240; i++) {
+      const t = i / 60;
+      const s = t < 0.7 ? 0 : t < 1.9 ? (t - 0.7) / 1.2 : t < 2.6 ? 1 : t < 3.1 ? 1 - (t - 2.6) / 0.5 : 0;
+      const r = f.update(s, t);
+      assert.ok(Number.isFinite(r.speed) && r.speed >= 0 && r.speed <= 1);
+      assert.ok(Number.isFinite(r.thrust) && r.thrust >= 0 && r.thrust <= 1);
+      if (t > 0.8 && t < 1.9) peak = Math.max(peak, r.thrust);
+      if (t > 3.6) assert.ok(r.thrust < 0.05, 'no thrust once landed');
+    }
+    assert.ok(peak > 0.5, 'thrust shows while accelerating');
+    assert.ok(Number.isFinite(new Follower().update(Number.NaN, Number.NaN).thrust));
   });
 });
