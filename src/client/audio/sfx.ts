@@ -1,3 +1,4 @@
+import { type EngineMode, JetEngine } from './jet-engine';
 import { Music } from './music';
 
 type Ctx = AudioContext;
@@ -16,10 +17,7 @@ export class Sfx {
   private musicBus: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   readonly music = new Music();
-  private engineOsc: OscillatorNode | null = null;
-  private engineOsc2: OscillatorNode | null = null;
-  private engineGain: GainNode | null = null;
-  private engineFilter: BiquadFilterNode | null = null;
+  private jet: JetEngine | null = null;
   private last = new Map<string, number>();
   private on = false;
   onChange: ((on: boolean) => void) | null = null;
@@ -178,31 +176,14 @@ export class Sfx {
     else this.tone(ctx, 'square', 200, 150, 0.08, 0.15);
   }
 
-  engine(mode: 'fly' | 'walker' | 'off', speed: number, hauling: boolean): void {
+  /** Player jet engine, called every frame: smooth air rush, turbine whine and rumble. */
+  engine(mode: EngineMode, speed: number, hauling: boolean): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
-    if (!this.engineOsc) {
-      this.engineOsc = ctx.createOscillator();
-      this.engineOsc2 = ctx.createOscillator();
-      this.engineOsc.type = 'sawtooth';
-      this.engineOsc2.type = 'triangle';
-      this.engineFilter = ctx.createBiquadFilter();
-      this.engineFilter.type = 'lowpass';
-      this.engineFilter.Q.value = 2;
-      this.engineGain = ctx.createGain();
-      this.engineGain.gain.value = 0;
-      this.engineOsc.connect(this.engineFilter);
-      this.engineOsc2.connect(this.engineFilter);
-      this.engineFilter.connect(this.engineGain).connect(this.master);
-      this.engineOsc.start();
-      this.engineOsc2.start();
+    if (!this.jet) {
+      if (mode === 'off') return;
+      this.jet = new JetEngine(ctx, this.master);
     }
-    const t = ctx.currentTime;
-    const base = mode === 'fly' ? 70 + speed * 30 + (hauling ? -8 : 0) : 45 + speed * 10;
-    this.engineOsc.frequency.setTargetAtTime(base, t, 0.1);
-    this.engineOsc2?.frequency.setTargetAtTime(base * 2.01, t, 0.1);
-    this.engineFilter?.frequency.setTargetAtTime(mode === 'fly' ? 380 + speed * 500 : 220, t, 0.1);
-    const g = mode === 'off' ? 0 : mode === 'fly' ? 0.045 + speed * 0.03 : 0.02 + speed * 0.03;
-    this.engineGain?.gain.setTargetAtTime(this.on ? g : 0, t, 0.08);
+    this.jet.set(mode, speed, hauling, this.on);
   }
 }
