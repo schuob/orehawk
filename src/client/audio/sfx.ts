@@ -1,4 +1,6 @@
+import { type EngineMode, JetEngine } from './jet-engine';
 import { Music } from './music';
+import { type WeaponKind, WeaponSfx } from './weapons';
 
 type Ctx = AudioContext;
 
@@ -16,10 +18,8 @@ export class Sfx {
   private musicBus: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   readonly music = new Music();
-  private engineOsc: OscillatorNode | null = null;
-  private engineOsc2: OscillatorNode | null = null;
-  private engineGain: GainNode | null = null;
-  private engineFilter: BiquadFilterNode | null = null;
+  private jet: JetEngine | null = null;
+  private weapons: WeaponSfx | null = null;
   private last = new Map<string, number>();
   private on = false;
   onChange: ((on: boolean) => void) | null = null;
@@ -64,6 +64,7 @@ export class Sfx {
       return;
     }
     this.on = !this.on;
+    if (this.weapons) this.weapons.enabled = this.on;
     if (this.main) this.main.gain.setTargetAtTime(this.on ? 0.5 : 0, this.ctx.currentTime, 0.02);
     this.onChange?.(this.on);
   }
@@ -111,17 +112,16 @@ export class Sfx {
     src.stop(ctx.currentTime + dur + 0.05);
   }
 
-  shot(vol = 1): void {
-    const ctx = this.ok('shot', 60);
-    if (!ctx) return;
-    this.tone(ctx, 'square', 900, 260, 0.08 * vol, 0.08);
-    this.burst(ctx, 3000, 0.8, 0.05 * vol, 0.05, 'highpass');
-  }
-
-  laser(vol = 1): void {
-    const ctx = this.ok('laser', 45);
-    if (!ctx) return;
-    this.tone(ctx, 'sawtooth', 1500 + Math.random() * 300, 500, 0.035 * vol, 0.09);
+  /**
+   * One weapon shot. vol 0..1 already includes distance from the camera; pan -1..1.
+   * Silent while sound is muted (M).
+   */
+  weapon(kind: WeaponKind, vol: number, pan = 0): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.on || !this.master || !this.noise) return;
+    if (!this.weapons) this.weapons = new WeaponSfx(ctx, this.master, this.noise);
+    this.weapons.enabled = this.on;
+    this.weapons.fire(kind, vol, pan);
   }
 
   explosion(size: number, vol = 1): void {
@@ -130,15 +130,6 @@ export class Sfx {
     const v = Math.min(1, vol);
     this.burst(ctx, 900 * size, 0.7, 0.5 * v * Math.min(1.3, size), 0.35 + 0.35 * size, 'lowpass', 80);
     this.tone(ctx, 'sine', 110, 35, 0.4 * v * Math.min(1.2, size), 0.3 + 0.25 * size);
-  }
-
-  /** Short airburst thump for flak shells. */
-  flak(vol = 1): void {
-    const ctx = this.ok('flak', 60);
-    if (!ctx) return;
-    const v = Math.min(1, vol);
-    this.burst(ctx, 1400, 0.8, 0.22 * v, 0.16, 'lowpass', 200);
-    this.tone(ctx, 'sine', 180, 60, 0.18 * v, 0.12);
   }
 
   pickup(): void {
@@ -178,31 +169,14 @@ export class Sfx {
     else this.tone(ctx, 'square', 200, 150, 0.08, 0.15);
   }
 
-  engine(mode: 'fly' | 'walker' | 'off', speed: number, hauling: boolean): void {
+  /** Player jet engine, called every frame: smooth air rush, turbine whine and rumble. */
+  engine(mode: EngineMode, speed: number, hauling: boolean): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
-    if (!this.engineOsc) {
-      this.engineOsc = ctx.createOscillator();
-      this.engineOsc2 = ctx.createOscillator();
-      this.engineOsc.type = 'sawtooth';
-      this.engineOsc2.type = 'triangle';
-      this.engineFilter = ctx.createBiquadFilter();
-      this.engineFilter.type = 'lowpass';
-      this.engineFilter.Q.value = 2;
-      this.engineGain = ctx.createGain();
-      this.engineGain.gain.value = 0;
-      this.engineOsc.connect(this.engineFilter);
-      this.engineOsc2.connect(this.engineFilter);
-      this.engineFilter.connect(this.engineGain).connect(this.master);
-      this.engineOsc.start();
-      this.engineOsc2.start();
+    if (!this.jet) {
+      if (mode === 'off') return;
+      this.jet = new JetEngine(ctx, this.master);
     }
-    const t = ctx.currentTime;
-    const base = mode === 'fly' ? 70 + speed * 30 + (hauling ? -8 : 0) : 45 + speed * 10;
-    this.engineOsc.frequency.setTargetAtTime(base, t, 0.1);
-    this.engineOsc2?.frequency.setTargetAtTime(base * 2.01, t, 0.1);
-    this.engineFilter?.frequency.setTargetAtTime(mode === 'fly' ? 380 + speed * 500 : 220, t, 0.1);
-    const g = mode === 'off' ? 0 : mode === 'fly' ? 0.045 + speed * 0.03 : 0.02 + speed * 0.03;
-    this.engineGain?.gain.setTargetAtTime(this.on ? g : 0, t, 0.08);
+    this.jet.set(mode, speed, hauling, this.on);
   }
 }
