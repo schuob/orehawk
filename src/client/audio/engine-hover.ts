@@ -1,7 +1,7 @@
 import { EngineBase, type EngineMode, type EngineTargets, FADE, GLIDE, SWELL, clamp01, filter, gain, glide, osc } from './engine-kit';
 
 /**
- * Engine B, "Sci-fi hover": no noise at all. A smooth, warm hum like a speeder bike or a UFO.
+ * The jet engine, "Sci-fi hover": no noise at all. A smooth, warm hum like a speeder bike or a UFO.
  *
  *  - hum: a sine at 55 to 110 Hz plus a quieter partner a few cents off, so it shimmers slowly;
  *  - fifth: a soft sine a fifth above the hum;

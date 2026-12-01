@@ -1,5 +1,5 @@
 /**
- * Shared pieces for the player's jet engine sounds: the interface every engine variant
+ * Shared pieces for the player's jet engine sound: the interface the engine
  * implements, the speed/thrust follower, and a few small Web Audio helpers.
  */
 
@@ -9,19 +9,19 @@ export type EngineMode = 'fly' | 'walker' | 'off';
 export interface EngineSound {
   /** Follow the jet: mode, speed 0..1, hauling a unit, and whether sound is on (M). */
   set(mode: EngineMode, speed: number, hauling: boolean, audible: boolean, at?: number): void;
-  /** Fade out and stop for good (used when switching variants). */
+  /** Fade out and stop for good (e.g. when leaving a match). */
   dispose(at?: number): void;
   /** Final gain of each layer, by name. Lets offline tools solo a layer; not used in game. */
   readonly layers: Readonly<Record<string, GainNode>>;
 }
 
-/** What a variant's pure target function returns for one moment. */
+/** What the engine's pure target function returns for one moment. */
 export interface EngineTargets {
   /** The main pitch the ear follows (Hz). Rises with speed in flight. */
   pitch: number;
   /** Layer levels by name (all 0 when off). */
   gains: Record<string, number>;
-  /** Every other frequency the variant sets (Hz). */
+  /** Every other frequency the engine sets (Hz). */
   hz: Record<string, number>;
 }
 
@@ -104,7 +104,7 @@ export function gain(ctx: BaseAudioContext, v: number): GainNode {
 }
 
 /**
- * Base for an engine variant: owns the output gain, the follower and the sources, and turns a
+ * Base for an engine sound: owns the output gain, the follower and the sources, and turns a
  * set() call into targets + apply(). Subclasses build their graph and map targets to params.
  */
 export abstract class EngineBase implements EngineSound {

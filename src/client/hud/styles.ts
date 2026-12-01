@@ -50,7 +50,6 @@ export const CSS = `
 .hqbar div { height: 100%; background: linear-gradient(90deg, #ff7a5a, var(--red)); box-shadow: 0 0 12px rgba(255,59,48,0.9); transition: width 0.2s; }
 .sound { position: absolute; right: 18px; top: 94px; font-size: 12px; font-weight: 700; color: var(--text); padding: 5px 12px; border-radius: 999px; border-width: 2px; }
 .toast { position: absolute; left: 50%; top: 94px; transform: translateX(-50%); padding: 9px 26px; font-size: 17px; font-weight: 800; color: #ffd84a; white-space: nowrap; border-radius: 999px; }
-.toast.menu-toast { top: auto; bottom: 78px; z-index: 5; }
 .buy { position: absolute; left: 16px; bottom: 16px; padding: 10px 14px; font-size: 14px; line-height: 1.5; }
 .buy .head { margin-bottom: 8px; font-weight: 800; }
 .cards { display: flex; gap: 8px; }
