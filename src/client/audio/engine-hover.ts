@@ -20,9 +20,9 @@ export function hoverTargets(mode: EngineMode, speed: number, thrust: number, ha
   return {
     pitch: hum,
     gains: {
-      hum: on ? (fly ? 0.07 + s * 0.02 + th * 0.01 : 0.045) : 0,
+      hum: on ? (fly ? 0.05 + s * 0.014 + th * 0.008 : 0.032) : 0,
       fifth: on ? (fly ? 0.016 + s * 0.012 : 0.008) : 0,
-      body: on ? (fly ? 0.012 + s * 0.012 + th * 0.006 : 0.006) : 0,
+      body: on ? (fly ? 0.018 + s * 0.018 + th * 0.008 : 0.009) : 0,
     },
     hz: {
       bodyCut: fly ? 260 + s * 260 + th * 80 : 200,

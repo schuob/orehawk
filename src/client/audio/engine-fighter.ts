@@ -19,12 +19,12 @@ export function fighterTargets(mode: EngineMode, speed: number, thrust: number, 
   return {
     pitch: turbine,
     gains: {
-      roar: on ? (fly ? 0.32 + s * 0.3 + th * 0.4 : 0.14) : 0,
-      turbine: on ? (fly ? 0.0035 + s * 0.005 : 0.0015) : 0,
+      roar: on ? (fly ? 0.06 + s * 0.05 + th * 0.08 : 0.026) : 0,
+      turbine: on ? (fly ? 0.005 + s * 0.0075 : 0.002) : 0,
       sub: on ? (fly ? 0.03 + s * 0.012 + th * 0.015 + haul * 0.01 : 0.02) : 0,
     },
     hz: {
-      roarCut: fly ? 170 + s * 130 + th * 100 : 120,
+      roarCut: fly ? 210 + s * 150 + th * 90 : 140,
       sub: fly ? 44 + s * 14 : 38,
     },
   };

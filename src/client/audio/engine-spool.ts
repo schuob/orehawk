@@ -17,7 +17,7 @@ export function spoolTargets(mode: EngineMode, speed: number, thrust: number, ha
   const on = mode !== 'off';
   const haul = hauling ? 1 : 0;
   const f = fly ? (120 + s * 170) * (1 + 0.045 * th) - haul * 6 : 92;
-  const tone = on ? (fly ? 0.05 + s * 0.025 + th * 0.008 : 0.03) : 0;
+  const tone = on ? (fly ? 0.042 + s * 0.02 + th * 0.007 : 0.025) : 0;
   return {
     pitch: f,
     gains: {
