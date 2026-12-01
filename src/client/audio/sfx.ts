@@ -1,5 +1,6 @@
 import { type EngineMode, JetEngine } from './jet-engine';
 import { Music } from './music';
+import { type WeaponKind, WeaponSfx } from './weapons';
 
 type Ctx = AudioContext;
 
@@ -18,6 +19,7 @@ export class Sfx {
   private noise: AudioBuffer | null = null;
   readonly music = new Music();
   private jet: JetEngine | null = null;
+  private weapons: WeaponSfx | null = null;
   private last = new Map<string, number>();
   private on = false;
   onChange: ((on: boolean) => void) | null = null;
@@ -62,6 +64,7 @@ export class Sfx {
       return;
     }
     this.on = !this.on;
+    if (this.weapons) this.weapons.enabled = this.on;
     if (this.main) this.main.gain.setTargetAtTime(this.on ? 0.5 : 0, this.ctx.currentTime, 0.02);
     this.onChange?.(this.on);
   }
@@ -109,17 +112,16 @@ export class Sfx {
     src.stop(ctx.currentTime + dur + 0.05);
   }
 
-  shot(vol = 1): void {
-    const ctx = this.ok('shot', 60);
-    if (!ctx) return;
-    this.tone(ctx, 'square', 900, 260, 0.08 * vol, 0.08);
-    this.burst(ctx, 3000, 0.8, 0.05 * vol, 0.05, 'highpass');
-  }
-
-  laser(vol = 1): void {
-    const ctx = this.ok('laser', 45);
-    if (!ctx) return;
-    this.tone(ctx, 'sawtooth', 1500 + Math.random() * 300, 500, 0.035 * vol, 0.09);
+  /**
+   * One weapon shot. vol 0..1 already includes distance from the camera; pan -1..1.
+   * Silent while sound is muted (M).
+   */
+  weapon(kind: WeaponKind, vol: number, pan = 0): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.on || !this.master || !this.noise) return;
+    if (!this.weapons) this.weapons = new WeaponSfx(ctx, this.master, this.noise);
+    this.weapons.enabled = this.on;
+    this.weapons.fire(kind, vol, pan);
   }
 
   explosion(size: number, vol = 1): void {
@@ -128,15 +130,6 @@ export class Sfx {
     const v = Math.min(1, vol);
     this.burst(ctx, 900 * size, 0.7, 0.5 * v * Math.min(1.3, size), 0.35 + 0.35 * size, 'lowpass', 80);
     this.tone(ctx, 'sine', 110, 35, 0.4 * v * Math.min(1.2, size), 0.3 + 0.25 * size);
-  }
-
-  /** Short airburst thump for flak shells. */
-  flak(vol = 1): void {
-    const ctx = this.ok('flak', 60);
-    if (!ctx) return;
-    const v = Math.min(1, vol);
-    this.burst(ctx, 1400, 0.8, 0.22 * v, 0.16, 'lowpass', 200);
-    this.tone(ctx, 'sine', 180, 60, 0.18 * v, 0.12);
   }
 
   pickup(): void {

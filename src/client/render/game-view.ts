@@ -3,6 +3,7 @@ import { CRAFT, HQ_HP, UNITS, type UnitType } from '../../sim/config';
 import { type World, pickupTarget } from '../../sim/sim';
 import type { Bullet, Side } from '../../sim/types';
 import type { Sfx } from '../audio/sfx';
+import { type WeaponKind, falloff, panFor } from '../audio/weapons';
 import { type Interp, type Vec2, craftKey, toW } from '../game/interp';
 import { CREW_SLOTS, CrewPips, NEUTRAL_EMPTY, crewCell } from './crew-pips';
 import { Bars, Beams, Debris, Particles, Sparks, glowTexture, puffTexture } from './fx';
@@ -385,6 +386,15 @@ export class GameView {
     return Math.max(0, 1 - d / 26);
   }
 
+  /** A weapon shot heard from (x, z): quieter with distance, panned to its side of the screen. */
+  private weaponSound(kind: WeaponKind, x: number, z: number): void {
+    if (!this.audio) return;
+    const dx = x - this.target.x;
+    const v = falloff(Math.hypot(dx, z - this.target.z));
+    if (v <= 0) return;
+    this.audio.weapon(kind, v, panFor(this.flip ? -dx : dx));
+  }
+
   explode(x: number, y: number, z: number, size: number, sound = true, tint = 0x4a4752): void {
     if (sound) this.audio?.explosion(size, this.vol(x, z));
     this.shake(0.14 * size, x, z);
@@ -511,6 +521,9 @@ export class GameView {
         z2 += (Math.random() - 0.5) * 0.9;
       }
       this.shots.push({ x1, y1, z1, x2, z2, y2, side: s.side, born: this.fxTime, flak });
+      // Heard from the gun (flak: from the gun or the burst, whichever is nearer the camera).
+      const near = flak && this.vol(x2, z2) > this.vol(x1, z1);
+      this.weaponSound(shooter?.type ?? 'scout', near ? x2 : x1, near ? z2 : z1);
       if (!this.inView(x2, z2) && !this.inView(x1, z1)) continue;
       if (flak) {
         this.flakBurst(x1, y1, z1, x2, y2, z2);
@@ -518,7 +531,6 @@ export class GameView {
         this.glow.emit(x2, y2, z2, { life: 0.16, s0: 0.7, s1: 0.2, color: 0xfff2c2 });
         const big = shooter?.type === 'crawler';
         this.sparks.burst(x2, y2, z2, this.n(big ? 9 : 4), big ? 5 : 3.5, 3.5, this.col(s.side) === 0 ? 0x8cc4ff : 0xffa070, atCraft ? y2 - 3 : this.ground(x2, z2) + 0.03, 0.32);
-        this.audio?.laser(this.vol(x2, z2) * 0.8);
       }
     }
     const live = new Set(state.bullets);
@@ -537,7 +549,11 @@ export class GameView {
       if (!prev) {
         const ci = b.side;
         const y0 = (this.craftPos[ci]?.[1] ?? 1) - 0.1;
-        if (b.side === this.me) this.audio?.shot(0.9);
+        if (b.side === this.me) this.audio?.weapon('cannon', 1, 0);
+        else {
+          const rp = this.craftPos[b.side];
+          if (rp) this.weaponSound('rival', rp[0], rp[2]);
+        }
         this.bulletsSeen.set(b, { x: toW(b.x), z: toW(b.y), ttl: b.ttl, y: y0, air: this.aimedAtCraft(world, b) });
       } else {
         const enemy = this.craftPos[b.side === 0 ? 1 : 0];
@@ -659,7 +675,6 @@ export class GameView {
         drag: 1.5,
       });
     }
-    this.audio?.flak(this.vol(x2, z2) * 0.9);
   }
 
   private emitTrail(id: number, x: number, y: number, z: number, ang: number, interval: number, size: number): void {
