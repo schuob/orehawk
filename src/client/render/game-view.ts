@@ -4,6 +4,7 @@ import { type World, pickupTarget } from '../../sim/sim';
 import type { Bullet, Side } from '../../sim/types';
 import type { Sfx } from '../audio/sfx';
 import { type Interp, type Vec2, craftKey, toW } from '../game/interp';
+import { CREW_SLOTS, CrewPips, NEUTRAL_EMPTY, crewCell } from './crew-pips';
 import { Bars, Beams, Debris, Particles, Sparks, glowTexture, puffTexture } from './fx';
 import { type CraftModel, type HQModel, ORE, type RigModel, TEAM, TEAM_HI, US, type UnitGeos, craftModel, hqModel, rigModel, unitMaterial } from './models';
 import { LAYER, lightAllLayers, pixelInstanced } from './pixel-pass';
@@ -12,6 +13,8 @@ import type { TerrainBuild } from './terrain';
 import { VW } from './vox-craft';
 
 const PITCH = (55 * Math.PI) / 180;
+/** Height of the rig crew counter: above the derrick top and its ore crystal. */
+const CREW_Y = 4.1;
 const DIST = 33;
 const FLY_ALT = 2.4;
 /** Length of the cable the carried unit hangs from (world units). */
@@ -108,6 +111,10 @@ export class GameView {
   private craftHit = [-9, -9];
   private camAt = new THREE.Vector3();
   private bars: Bars;
+  private crew: CrewPips;
+  /** Last seen crew count per rig and side (key id*2+side), and when it last went up. */
+  private crewSeen = new Map<number, number>();
+  private crewPop = new Map<number, number>();
   private known = new Map<number, Known>();
   private face = new Map<number, number>();
   private aim = new Map<number, number>();
@@ -222,8 +229,9 @@ export class GameView {
     this.debris.mesh.layers.set(LAYER.PIXEL);
     this.beams = new Beams(1100);
     this.bars = new Bars(600);
-    for (const m of [this.smoke.mesh, this.glow.mesh, this.beams.mesh, this.bars.mesh]) m.layers.set(LAYER.FX);
-    this.scene.add(this.debris.mesh, this.smoke.mesh, this.glow.mesh, this.beams.mesh, this.bars.mesh);
+    this.crew = new CrewPips(64);
+    for (const m of [this.smoke.mesh, this.glow.mesh, this.beams.mesh, this.bars.mesh, this.crew.mesh]) m.layers.set(LAYER.FX);
+    this.scene.add(this.debris.mesh, this.smoke.mesh, this.glow.mesh, this.beams.mesh, this.bars.mesh, this.crew.mesh);
   }
 
   /** Low effects: fewer particles (bloom is switched off by the app). */
@@ -743,6 +751,7 @@ export class GameView {
     this.sparks.update(dt, this.beams);
     this.beams.flush();
     this.bars.flush();
+    this.crew.flush();
   }
 
   private renderStructures(world: World, t: number): void {
@@ -797,8 +806,36 @@ export class GameView {
             if (p) p.visible = i < s.capture[side];
           }
         }
+        this.crewPills(s.id, s.side, s.capture, x, z, t);
       }
     }
+  }
+
+  /**
+   * Crew counter above a rig: one pill per side with crews inside, stacked upward, your side
+   * first. Crews are used up when a rig changes hands, so an owned rig with nobody inside shows
+   * nothing (its ring already says whose it is); a neutral one shows its empty slots, dimmed.
+   * A row part-way to a capture breathes gently, and pops when a crew goes in.
+   */
+  private crewPills(id: number, owner: Side | null, capture: readonly [number, number], x: number, z: number, t: number): void {
+    const H = 0.95;
+    const GAP = 1.08;
+    let row = 0;
+    for (const side of [this.me, this.me === 0 ? 1 : 0] as const) {
+      const n = capture[side];
+      const key = id * 2 + side;
+      const last = this.crewSeen.get(key) ?? 0;
+      if (n !== last) {
+        this.crewSeen.set(key, n);
+        if (n > last) this.crewPop.set(key, t);
+      }
+      if (!(n > 0)) continue;
+      const since = t - (this.crewPop.get(key) ?? -10);
+      const pop = since >= 0 && since < 0.6 ? 0.35 * Math.exp(-since * 7) : 0;
+      const breathe = n < CREW_SLOTS ? 0.04 * Math.sin(t * 3.2 + id) : 0;
+      this.crew.add(x, CREW_Y, z, row++ * GAP, H * (1 + pop + breathe), crewCell(this.col(side), n));
+    }
+    if (row === 0 && owner === null) this.crew.add(x, CREW_Y, z, 0, H * 0.8, NEUTRAL_EMPTY, 0.7);
   }
 
   private renderUnits(world: World, interp: Interp, alpha: number, t: number): void {
