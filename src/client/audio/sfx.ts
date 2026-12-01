@@ -1,4 +1,5 @@
-import { type EngineMode, JetEngine } from './jet-engine';
+import type { EngineMode, EngineSound } from './engine-kit';
+import { DEMO_SECONDS, type EngineId, type EngineVariant, demoFlight, engineVariant, initialEngine, nextEngine, saveEngine } from './engine-variants';
 import { Music } from './music';
 import { type WeaponKind, WeaponSfx } from './weapons';
 
@@ -18,7 +19,10 @@ export class Sfx {
   private musicBus: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   readonly music = new Music();
-  private jet: JetEngine | null = null;
+  private jet: EngineSound | null = null;
+  /** Title-screen audition of the engine (V), separate from the in-game engine. */
+  private demo: EngineSound | null = null;
+  private engineId: EngineId = initialEngine();
   private weapons: WeaponSfx | null = null;
   private last = new Map<string, number>();
   private on = false;
@@ -169,14 +173,44 @@ export class Sfx {
     else this.tone(ctx, 'square', 200, 150, 0.08, 0.15);
   }
 
-  /** Player jet engine, called every frame: smooth air rush, turbine whine and rumble. */
+  /** The jet engine sound in use. */
+  get engineVariant(): EngineVariant {
+    return engineVariant(this.engineId);
+  }
+
+  /** Switch to the next engine sound (V). The old one fades out; the new one starts next frame. */
+  cycleEngine(): EngineVariant {
+    this.engineId = nextEngine(this.engineId);
+    saveEngine(this.engineId);
+    this.jet?.dispose();
+    this.jet = null;
+    return this.engineVariant;
+  }
+
+  /** Player jet engine, called every frame. */
   engine(mode: EngineMode, speed: number, hauling: boolean): void {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     if (!this.jet) {
       if (mode === 'off') return;
-      this.jet = new JetEngine(ctx, this.master);
+      this.jet = this.engineVariant.create(ctx, this.master);
     }
     this.jet.set(mode, speed, hauling, this.on);
+  }
+
+  /** Play a short rev of the current engine sound (for picking one on the title screen). */
+  engineDemo(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.on) return;
+    this.demo?.dispose();
+    const d = this.engineVariant.create(ctx, this.master);
+    this.demo = d;
+    const t0 = ctx.currentTime + 0.05;
+    for (let t = 0; t <= DEMO_SECONDS; t += 1 / 60) {
+      const [mode, speed] = demoFlight(t);
+      d.set(mode, speed, false, true, t0 + t);
+    }
+    d.set('off', 0, false, true, t0 + DEMO_SECONDS);
+    d.dispose(t0 + DEMO_SECONDS + 1.2);
   }
 }

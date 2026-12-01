@@ -18,6 +18,7 @@ export const KEYS: [string, string][] = [
   ['N', 'music on / off'],
   ['- / =', 'music volume'],
   ['F', 'low effects (faster)'],
+  ['V', 'jet engine sound A / B / C'],
 ];
 
 /** Shorter labels for the one-line controls strip on the title screen. */
@@ -77,6 +78,7 @@ export class TitleMenu {
   private diffBtn: HTMLButtonElement;
   private help: HTMLDivElement;
   private syncVolume: () => void;
+  private flashTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(parent: HTMLElement, actions: TitleActions, music: Music) {
     this.root = document.createElement('div');
@@ -117,6 +119,20 @@ export class TitleMenu {
     this.syncVolume = bindVolume(this.help, music);
   }
 
+  /** A short message above the controls strip (e.g. the engine sound picked with V). */
+  flash(msg: string): void {
+    let t = this.root.querySelector('.menu-toast') as HTMLDivElement | null;
+    if (!t) {
+      t = document.createElement('div');
+      t.className = 'glass toast menu-toast';
+      this.root.appendChild(t);
+    }
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => t?.classList.add('hidden'), 2600);
+  }
+
   /** Music mute or volume changed elsewhere (N, -/=). */
   syncMusic(): void {
     this.syncVolume();
@@ -131,6 +147,7 @@ export class TitleMenu {
   }
 
   destroy(): void {
+    clearTimeout(this.flashTimer);
     this.root.remove();
   }
 }

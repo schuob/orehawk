@@ -371,6 +371,19 @@ export class App {
     if (this.screen?.kind === 'game') this.screen.session.toast(this.lowFx ? 'Low effects on (F)' : 'Full effects on (F)');
   }
 
+  /** Engine sound picker (V): next variant, named in a toast; off the game screen, play a short rev. */
+  private cycleEngine(): void {
+    const v = this.sfx.cycleEngine();
+    const msg = `Engine ${v.id.toUpperCase()}: ${v.name} (V)`;
+    const s = this.screen;
+    if (s?.kind === 'game') {
+      s.session.toast(msg);
+      return;
+    }
+    if (s?.kind === 'title') s.menu.flash(msg);
+    this.sfx.engineDemo();
+  }
+
   /** Render a scene: pixel layer always; bloom unless low effects is on. */
   render(scene: THREE.Scene, camera: THREE.Camera): void {
     this.renderPass.scene = scene;
@@ -530,6 +543,10 @@ export class App {
     }
     if (down && code === 'KeyF' && !e.repeat) {
       this.toggleLowFx();
+      return;
+    }
+    if (down && code === 'KeyV' && !e.repeat) {
+      this.cycleEngine();
       return;
     }
     if (down && (code === 'Minus' || code === 'NumpadSubtract' || code === 'Equal' || code === 'NumpadAdd')) {
