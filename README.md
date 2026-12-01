@@ -10,6 +10,8 @@ late 1980s, with its own world, art and rules.
 
 **Play it:** https://schuob.github.io/orehawk/
 
+**How it evolved:** see [TIMELINE.md](TIMELINE.md) for screenshots of every step, from flat placeholder shapes to today's 3D game.
+
 ## How to play
 
 - **Fly** with WASD or the arrow keys. **Space** lands your lifter on its legs
